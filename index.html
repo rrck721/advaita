@@ -162,7 +162,7 @@ footer{margin-top:56px;padding:22px 0 36px;color:var(--mut);font-size:13px;borde
  <section class="viewer" id="viewer" aria-label="3D model of the venue">
   <div id="viewport"></div>
   <div id="labels"></div>
-  <div class="hud tl"><div class="pill" id="viewName">Aerial</div><div class="pill hint" id="hint">Drag to rotate · scroll or pinch to zoom · right-drag to pan</div></div>
+  <div class="hud tl"><div class="pill" id="viewName">Aerial</div><div class="pill" id="mload" hidden></div><div class="pill hint" id="hint">Drag to rotate · scroll or pinch to zoom · right-drag to pan</div></div>
   <div class="hud bl"><div class="pill cap" id="cap1"></div><div class="pill cap" id="cap2"></div></div>
   <div class="hud br">
    <button class="act" id="bTour" type="button" aria-pressed="false" aria-label="Tour"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg><span>Tour</span></button>
@@ -251,7 +251,8 @@ footer{margin-top:56px;padding:22px 0 36px;color:var(--mut);font-size:13px;borde
  </div>
 </div></section>
 
-<footer><div class="wrap">Raja Rani · Fashion Show 2027 planning model. Not an official Advaitaa page: built by eye from the venue's published renders, site plan and capacity sheet. Furniture and stage are a sample setup.</div></footer>
+<footer><div class="wrap">Raja Rani · Fashion Show 2027 planning model. Not an official Advaitaa page: built by eye from the venue's published renders, site plan and capacity sheet. Furniture and stage are a sample setup.
+ <div id="credits" hidden><p style="margin:14px 0 4px">3D models from Sketchfab (internal planning use):</p><ul style="margin:0;padding-left:18px"></ul></div></div></footer>
 
 <div id="shot" role="dialog" aria-modal="true" aria-label="Snapshot">
  <figure><img id="shotImg" alt="Snapshot of the 3D view"><figcaption><span>Right-click or long-press the picture to save it.</span><span class="btns"><button type="button" id="shotClose">Close</button><a id="shotSave" download="advaitaa-3d.png" href="#">Save image</a></span></figcaption></figure>
