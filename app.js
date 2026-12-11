@@ -7,6 +7,7 @@ import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
 import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
 import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js';
 import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
+import {GTAOPass} from 'three/addons/postprocessing/GTAOPass.js';
 
 /* ---------- basics ---------- */
 const V3 = THREE.Vector3, PI = Math.PI;
@@ -17,8 +18,8 @@ const setLoad = t => { if (loadTxt) loadTxt.textContent = t; };
 const mobile = matchMedia('(max-width: 760px), (pointer: coarse)').matches;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const store = {
-  get(k, d) { try { const v = localStorage.getItem('advaitaa3d.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
-  set(k, v) { try { localStorage.setItem('advaitaa3d.' + k, JSON.stringify(v)); } catch {} }
+  get(k, d) { try { const v = localStorage.getItem('advaitaa3d.v2.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('advaitaa3d.v2.' + k, JSON.stringify(v)); } catch {} }
 };
 let seed = 7;
 const R = () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
@@ -40,7 +41,7 @@ const LSTAGE = {x0: -35.5, x1: -29.5, z0: LC.z - 8, z1: LC.z + 8, h: 0.9};
 /* ---------- renderer / scene ---------- */
 const renderer = new THREE.WebGLRenderer({antialias: true, powerPreference: 'high-performance'});
 renderer.setPixelRatio(Math.min(devicePixelRatio, mobile ? 1.5 : 2));
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMapping = THREE.NeutralToneMapping;
 renderer.toneMappingExposure = 1.0;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -51,7 +52,8 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(50, 1, 0.25, 3000);
 camera.position.set(118, 72, 78);
 const pmrem = new THREE.PMREMGenerator(renderer);
-scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+const ENV = {room: pmrem.fromScene(new RoomEnvironment(), 0.04).texture, day: null, night: null};
+scene.environment = ENV.room;
 scene.environmentIntensity = 0.45;
 
 const world = new THREE.Group(), roofGroup = new THREE.Group(), ballGroup = new THREE.Group(), lawnGroup = new THREE.Group(), dimGroup = new THREE.Group();
@@ -67,6 +69,19 @@ function canvasTex(w, h, draw, color = true) {
   return t;
 }
 function speckle(g, w, h, n, cols) { for (let i = 0; i < n; i++) { g.fillStyle = pick(cols); g.fillRect(R() * w, R() * h, 1 + R() * 2, 1 + R() * 2); } }
+/* large-scale colour variation in world space, so big flat ground stops looking uniform */
+function addMacro(m, scale, lo, hi) {
+  m.onBeforeCompile = sh => {
+    sh.uniforms.macroMap = {value: TX.macro};
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWP;').replace('#include <project_vertex>', '#include <project_vertex>\nvWP=(modelMatrix*vec4(transformed,1.)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D macroMap;varying vec3 vWP;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+      float mk=texture2D(macroMap,vWP.xz/${scale.toFixed(1)}).r*.65+texture2D(macroMap,vWP.xz/${(scale * .23).toFixed(1)}+.37).r*.35;
+      diffuseColor.rgb*=mix(${lo.toFixed(2)},${hi.toFixed(2)},mk);`);
+  };
+  m.customProgramCacheKey = () => `macro${scale}${lo}${hi}`;
+  return m;
+}
 function boxUV(geo, w, h, d, tu, tv = tu) {
   const uv = geo.attributes.uv, S = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
   for (let f = 0; f < 6; f++) for (let k = 0; k < 4; k++) { const i = f * 4 + k; uv.setXY(i, uv.getX(i) * S[f][0] / tu, uv.getY(i) * S[f][1] / tv); }
@@ -191,6 +206,13 @@ function makeTextures() {
     for (let k = 0; k < 6; k++) { g.beginPath(); g.moveTo(w * .1, h * (.55 + k * .07)); g.lineTo(w * .5, h * (.45 + k * .07)); g.lineTo(w * .9, h * (.55 + k * .07)); g.stroke(); }
   });
   TX.louver = canvasTex(256, 64, (g, w, h) => { g.fillStyle = '#e8dfd2'; g.fillRect(0, 0, w, h); g.fillStyle = '#3b3633'; for (let x = 0; x < w; x += 16) g.fillRect(x, 0, 6, h); g.fillRect(0, 28, w, 8); });
+  TX.macro = canvasTex(256, 256, (g, w, h) => {
+    g.fillStyle = '#808080'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 90; i++) {
+      const x = R() * w, y = R() * h, r = 12 + R() * 50, v = R() < .5 ? 0 : 255, a = .1 + R() * .22;
+      for (const ox of [-w, 0, w]) for (const oy of [-h, 0, h]) { const gr = g.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r); gr.addColorStop(0, `rgba(${v},${v},${v},${a})`); gr.addColorStop(1, `rgba(${v},${v},${v},0)`); g.fillStyle = gr; g.fillRect(x + ox - r, y + oy - r, r * 2, r * 2); }
+    }
+  }, false);
   TX.hedge = canvasTex(256, 256, (g, w, h) => { g.fillStyle = '#2f5a22'; g.fillRect(0, 0, w, h); speckle(g, w, h, 9000, ['rgba(20,45,12,.5)', 'rgba(110,160,60,.4)', 'rgba(60,110,35,.5)']); });
 }
 
@@ -201,11 +223,11 @@ function glow(color, day, night, extra = {}) { const m = M({color: 0x111111, emi
 let MAT;
 function makeMaterials() {
   MAT = {
-    grass: M({map: TX.grass, roughness: 1}),
-    lawn: M({map: TX.lawn, roughness: 1}),
+    grass: addMacro(M({map: TX.grass, roughness: 1}), 90, .68, 1.18),
+    lawn: addMacro(M({map: TX.lawn, roughness: 1}), 38, .84, 1.1),
     soil: M({color: 0x4a3a28, roughness: 1}),
-    asphalt: M({map: TX.asphalt, roughness: .95}),
-    cobble: M({map: TX.cobble, roughness: .9}),
+    asphalt: addMacro(M({map: TX.asphalt, roughness: .95}), 40, .82, 1.12),
+    cobble: addMacro(M({map: TX.cobble, roughness: .9}), 30, .86, 1.08),
     pavers: M({map: TX.pavers, roughness: .9}),
     facade: M({map: TX.facade, roughness: .88}),
     facadeLight: M({color: 0xe7ddcf, roughness: .85}),
@@ -237,7 +259,7 @@ function makeMaterials() {
     sofa: M({color: 0xe9d6bc, roughness: .92}),
     leaf: M({color: 0x4f7a2c, roughness: .85, side: THREE.DoubleSide}),
     bark: M({color: 0x6e5a44, roughness: 1}),
-    crown: M({color: 0xffffff, roughness: .92}),
+    crown: M({color: 0xffffff, roughness: .92, vertexColors: true}),
     dates: M({color: 0xd9822b, roughness: .7}),
     hedge: M({map: TX.hedge, roughness: 1}),
     water: M({color: 0x36505c, roughness: .05, metalness: .3}),
@@ -267,7 +289,10 @@ function blob(spheres) {
   g.deleteAttribute('normal'); g.deleteAttribute('uv'); g = mergeVertices(g, 1e-3);
   const p = g.attributes.position;
   for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), f = 1 + .09 * Math.sin(x * 9.1 + y * 4.3) * Math.cos(z * 7.7 + x * 2) + .05 * Math.sin(y * 17 + z * 13); p.setXYZ(i, x * f, y * f, z * f); }
-  g.computeVertexNormals(); return g;
+  g.computeVertexNormals();
+  g.computeBoundingBox(); const b = g.boundingBox, n = g.attributes.normal, col = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) { const t = (p.getY(i) - b.min.y) / (b.max.y - b.min.y), up = n.getY(i) * .5 + .5, ao = .42 + .4 * t * t * (3 - 2 * t) + .18 * up; col.set([ao, ao, ao * .96], i * 3); }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3)); return g;
 }
 function makeGeometry() {
   const legs = [[-.19, -.19], [.19, -.19], [-.19, .19], [.19, .19]].map(([x, z]) => T(new THREE.BoxGeometry(.03, .46, .03), x, .23, z));
@@ -347,9 +372,21 @@ function drawLED(text) {
 /* ---------- sky, lights ---------- */
 const skyMat = new THREE.ShaderMaterial({
   side: THREE.BackSide, depthWrite: false, fog: false,
-  uniforms: {top: {value: new THREE.Color()}, hor: {value: new THREE.Color()}, bot: {value: new THREE.Color()}},
+  uniforms: {top: {value: new THREE.Color()}, hor: {value: new THREE.Color()}, bot: {value: new THREE.Color()}, sunDir: {value: new V3(0, 1, 0)}, sunCol: {value: new THREE.Color()}, cloud: {value: 1}, cloudCol: {value: new THREE.Color(1, 1, 1)}},
   vertexShader: 'varying vec3 vP;void main(){vP=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-  fragmentShader: 'uniform vec3 top,hor,bot;varying vec3 vP;void main(){float h=vP.y;vec3 c=h>0.?mix(hor,top,pow(h,.5)):mix(hor,bot,pow(-h,.35));gl_FragColor=vec4(c,1.);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}'
+  fragmentShader: `uniform vec3 top,hor,bot,sunDir,sunCol,cloudCol;uniform float cloud;varying vec3 vP;
+float h21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float n2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);}
+float fbm(vec2 p){float v=0.,a=.5;for(int i=0;i<6;i++){v+=a*n2(p);p=p*2.03+vec2(1.7,9.2);a*=.5;}return v;}
+void main(){vec3 d=normalize(vP);float h=d.y;
+vec3 c=h>0.?mix(hor,top,pow(h,.42)):mix(hor,bot,pow(-h,.3));
+float s=max(dot(d,sunDir),0.);c+=sunCol*(pow(s,900.)*6.+pow(s,24.)*.18+pow(s,4.)*.06);
+if(h>0.&&cloud>0.){vec2 uv=d.xz/(h+.08)*1.15;float f=fbm(uv+vec2(4.1,2.7));float k=smoothstep(.5,.82,f)*smoothstep(.0,.2,h)*cloud;
+vec3 cc=cloudCol*mix(.72,1.08,smoothstep(.45,.95,fbm(uv*2.1+3.3)));cc+=sunCol*pow(s,8.)*.25;c=mix(c,cc,k*.9);}
+gl_FragColor=vec4(c,1.);
+#include <tonemapping_fragment>
+#include <colorspace_fragment>
+}`
 });
 const sky = new THREE.Mesh(new THREE.SphereGeometry(1800, 32, 16), skyMat); scene.add(sky);
 const stars = (() => {
@@ -388,7 +425,7 @@ function buildGround() {
   ground(64.4, 66.2, -400, 400, .14, MAT.pavers, 2);                      // footpath
   ground(66.2, 88, -400, 400, .04, MAT.asphalt, 12);                       // road
   ground(88, 90, -400, 400, .14, MAT.pavers, 2);
-  ground(-55, 64.4, 34.5, 95, .05, M({map: TX.lawn, color: 0xd8e6b8, roughness: 1}), 10);  // parking field
+  ground(-55, 64.4, 34.5, 95, .05, addMacro(M({map: TX.lawn, color: 0xd8e6b8, roughness: 1}), 45, .78, 1.12), 10);  // parking field
   ground(58, 66.2, 38, 50, .07, MAT.asphalt, 8);                             // parking access
   // road median + markings
   slab(76.6, 77.6, 0, .25, -400, 400, MAT.facadeLight, world, {shadow: false});
@@ -913,7 +950,7 @@ function viewTarget(v) {
 function goView(key, instant = false) {
   const v = VIEWS[key]; if (!v) return;
   current = key; exitWalk(true);
-  $$('#views .chip').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === key)));
+  $$('#views .vbtn').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === key)));
   $('#viewName').textContent = v.name;
   try { history.replaceState(null, '', '#' + key); } catch {}
   const {p, t} = viewTarget(v), wantRoof = v.roof !== false;
@@ -982,18 +1019,37 @@ $$('#walkpad button').forEach(b => {
 });
 
 /* day / night */
-let night = false, composer = null, bloom = null;
+let night = false, composer = null, bloom = null, gtao = null;
+function skyUniforms(on) {
+  const u = skyMat.uniforms;
+  u.top.value.set(on ? 0x040812 : 0x3f7fd0); u.hor.value.set(on ? 0x18233a : 0xd4e4ef); u.bot.value.set(on ? 0x0b0d12 : 0xb9c3b2);
+  u.sunCol.value.set(on ? 0x8ea4d8 : 0xfff1d6); u.cloud.value = on ? .35 : 1; u.cloudCol.value.set(on ? 0x1a2030 : 0xffffff);
+  u.sunDir.value.copy(on ? new V3(-60, 90, 50) : new V3(75, 115, 70)).sub(new V3(-8, 0, -18)).normalize();
+}
+function skyEnv(on) {
+  skyUniforms(on);
+  const s = new THREE.Scene(), m = new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), skyMat); s.add(m);
+  const t = pmrem.fromScene(s, 0.02, .1, 200).texture; m.geometry.dispose(); return t;
+}
+let envMode = '';
+function pickEnv() {
+  const cp = camera.position, indoors = roofOn && cp.y < 9.5 && (inRect(cp.x, cp.z, HALL) || inRect(cp.x, cp.z, LOB) || inRect(cp.x, cp.z, FOY));
+  const mode = indoors ? 'room' : night ? 'night' : 'day';
+  if (mode === envMode) return; envMode = mode;
+  scene.environment = ENV[mode];
+  scene.environmentIntensity = mode === 'room' ? (night ? .32 : .42) : mode === 'night' ? .35 : .6;
+}
 function setNight(on) {
   night = on; $('#tNight').checked = on; store.set('night', on);
-  hemi.intensity = on ? .07 : 1.1; hemi.color.set(on ? 0x4a5d8a : 0xd6e6ff); hemi.groundColor.set(on ? 0x1a140e : 0x6b5a42);
+  hemi.intensity = on ? .12 : 1.0; hemi.color.set(on ? 0x4a5d8a : 0xd6e6ff); hemi.groundColor.set(on ? 0x1a140e : 0x6b5a42);
   sun.intensity = on ? .16 : 3.3; sun.color.set(on ? 0x9fb4ff : 0xfff0da);
   sun.position.set(on ? -60 : 75, on ? 90 : 115, on ? 50 : 70);
-  scene.environmentIntensity = on ? .07 : .45;
-  skyMat.uniforms.top.value.set(on ? 0x050914 : 0x4f8fd8); skyMat.uniforms.hor.value.set(on ? 0x1c2740 : 0xdcebf5); skyMat.uniforms.bot.value.set(on ? 0x0d0f14 : 0xc9d6c0);
+  skyUniforms(on);
+  sun.updateMatrixWorld();
   scene.fog.color.set(on ? 0x141c2c : 0xdbe8f2); stars.visible = on;
   glows.forEach(([m, d, n]) => { m.emissiveIntensity = on ? n : d; });
   MAT.led.color.setScalar(on ? 1.25 : 1);
-  renderer.toneMappingExposure = on ? 1.05 : 1;
+  renderer.toneMappingExposure = on ? 1.05 : .95; envMode = '';
 }
 
 /* labels per frame */
@@ -1040,7 +1096,16 @@ function resize() {
   if (composer) { composer.setSize(w, h); bloom.setSize(w, h); }
 }
 const ro = new ResizeObserver(resize); ro.observe(viewport);
-function render() { if (night && composer) composer.render(); else renderer.render(scene, camera); }
+function render() { pickEnv(); if (composer) { bloom.enabled = night; composer.render(); } else renderer.render(scene, camera); }
+/* if the machine struggles, drop ambient occlusion, then resolution */
+const perf = {n: 0, t: 0, step: 0};
+function watchPerf(dt) {
+  if (perf.step > 1 || document.hidden) return;
+  perf.n++; perf.t += dt;
+  if (perf.n < 90) return;
+  const avg = perf.t / perf.n; perf.n = perf.t = 0;
+  if (avg > 1 / 26) { perf.step++; if (perf.step === 1 && gtao) gtao.enabled = false; else { renderer.setPixelRatio(1); resize(); perf.step = 2; } }
+}
 const clock = new THREE.Clock();
 function loop() {
   const dt = Math.min(.05, clock.getDelta());
@@ -1055,13 +1120,13 @@ function loop() {
     if (tour.hold > 3.2) { tour.i++; if (tour.i >= TOUR.length) stopTour(); else goView(TOUR[tour.i]); }
   }
   if (walking) walkStep(dt); else { controls.update(); if (camera.position.y < .6) camera.position.y = .6; }
-  moveCars(dt); render(); updateLabels();
+  moveCars(dt); render(); updateLabels(); watchPerf(dt);
 }
 
 /* ---------- UI wiring ---------- */
 function buildUI() {
   const nav = $('#views');
-  VIEW_ORDER.forEach(k => { const b = document.createElement('button'); b.type = 'button'; b.className = 'chip'; b.dataset.v = k; b.textContent = VIEWS[k].name; b.setAttribute('aria-pressed', 'false'); b.addEventListener('click', () => { stopTour(); goView(k); }); nav.appendChild(b); });
+  VIEW_ORDER.forEach(k => { const b = document.createElement('button'); b.type = 'button'; b.className = 'vbtn'; b.dataset.v = k; b.textContent = VIEWS[k].name; b.setAttribute('aria-pressed', 'false'); b.addEventListener('click', () => { stopTour(); goView(k); }); nav.appendChild(b); });
   const ph = $('#photos');
   PHOTOS.forEach(([src, name, v]) => {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'ph';
@@ -1077,13 +1142,13 @@ function buildUI() {
     el.addEventListener('click', e => { const b = e.target.closest('button'); if (b) set(b.dataset.v); });
     let v = store.get(key, def); if (!el.querySelector(`[data-v="${v}"]`)) v = def; set(v);
   };
-  seg('#ballLayout', 'ball', 'theatre', v => { $('#cap1').innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Ballroom'; $('#cap1').append(b, ' · ' + buildBall(v)); });
-  seg('#lawnLayout', 'lawn', 'round', v => { $('#cap2').innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Lawn'; $('#cap2').append(b, ' · ' + buildLawnLayout(v)); });
+  seg('#ballLayout', 'ball', 'reception', v => { $('#cap1').innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Ballroom'; $('#cap1').append(b, ' · ' + buildBall(v)); });
+  seg('#lawnLayout', 'lawn', 'empty', v => { $('#cap2').innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Lawn'; $('#cap2').append(b, ' · ' + buildLawnLayout(v)); });
   $('#tRoof').addEventListener('change', e => { tween = null; setRoof(e.target.checked); });
   $('#tNight').addEventListener('change', e => setNight(e.target.checked));
   $('#tDims').addEventListener('change', e => { dimGroup.visible = e.target.checked; store.set('dims', e.target.checked); });
   $('#tLabels').addEventListener('change', e => store.set('labels', e.target.checked));
-  $('#tLabels').checked = store.get('labels', true); $('#tDims').checked = store.get('dims', false); dimGroup.visible = $('#tDims').checked;
+  $('#tLabels').checked = store.get('labels', false); $('#tDims').checked = store.get('dims', false); dimGroup.visible = $('#tDims').checked;
   const led = $('#ledText'); led.value = store.get('led', led.value);
   led.addEventListener('input', () => { drawLED(led.value); store.set('led', led.value); });
   $('#bTour').addEventListener('click', () => tour ? stopTour() : startTour());
@@ -1098,7 +1163,7 @@ function buildUI() {
   });
   $('#shot').addEventListener('click', e => { if (e.target.id === 'shot') closeShot(); });
   $('#bFull').addEventListener('click', async () => { try { if (document.fullscreenElement) await document.exitFullscreen(); else await viewer.requestFullscreen(); } catch {} });
-  document.addEventListener('fullscreenchange', () => { $('#bFull').textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen'; });
+  document.addEventListener('fullscreenchange', () => { $('#bFull span').textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen'; });
   addEventListener('hashchange', () => { const k = location.hash.slice(1); if (VIEWS[k] && k !== current) goView(k); });
 }
 
@@ -1113,11 +1178,16 @@ async function main() {
   buildGround(); buildWalls(); buildBallroomShell(); buildBallroomInterior(); buildLobby(); buildEntrance(); buildAncillary();
   buildLandscape(); buildCars(); buildPeople(); buildDims();
   buildUI();
+  ENV.night = skyEnv(true); ENV.day = skyEnv(false);
   setNight(store.get('night', false));
   if (!mobile) {
     composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
-    bloom = new UnrealBloomPass(new THREE.Vector2(512, 512), .55, .45, .82); composer.addPass(bloom);
+    gtao = new GTAOPass(scene, camera, 512, 512);
+    gtao.updateGtaoMaterial({radius: 1.1, distanceExponent: 1, thickness: 1.5, scale: 1.1, samples: 16, distanceFallOff: 1, screenSpaceRadius: false});
+    gtao.updatePdMaterial({lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 5, radiusExponent: 1, rings: 2, samples: 16});
+    gtao.blendIntensity = .95; composer.addPass(gtao);
+    bloom = new UnrealBloomPass(new THREE.Vector2(512, 512), .5, .45, .85); composer.addPass(bloom);
     composer.addPass(new OutputPass());
   }
   resize();
