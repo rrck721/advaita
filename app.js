@@ -8,9 +8,6 @@ import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
 import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js';
 import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
 import {GTAOPass} from 'three/addons/postprocessing/GTAOPass.js';
-import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
-import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
 /* ---------- basics ---------- */
 const V3 = THREE.Vector3, PI = Math.PI;
@@ -750,70 +747,12 @@ function buildLandscape() {
 }
 
 let roadCars;
-/* detailed models, loaded after the site is on screen; heavy ones skipped on phones */
-const HERO_CARS = [
-  {file: 'pontiac-gto', len: 5.2, at: [59.5, -57.8, 0], credit: '1965 Pontiac GTO by Ddiaz Design · CC BY-NC-SA 4.0'},
-  {file: 'koenigsegg', len: 5.0, at: [57.5, -38.5, .35], credit: '2025 Koenigsegg Gemera by Ddiaz Design · CC BY-NC-SA 4.0'},
-  {file: 'zis-101a', len: 5.75, at: [40, 8, .8], credit: 'ZIS-101A Sport (1938) by Comrade1280 · CC BY 4.0'},
-  {file: 'range-rover', len: 4.9, at: [33.2, 27.5, PI / 2], credit: '2016 Mansory Range Rover Sport SVR by Ddiaz Design · CC BY-NC-SA 4.0'},
-  {file: 'lamborghini', len: 4.95, at: [51, -1, 1.2], heavy: true, credit: 'Lamborghini Aventador SVJ Roadster by VTDAT23 · CC BY 4.0'},
-  {file: 'pontiac-g8', len: 5.0, at: [46.2, 27.5, PI / 2], heavy: true, credit: 'Pontiac G8 GXP (2009) by geyges · Sketchfab Standard'},
-  {file: 'ferrari', len: 4.7, at: [52, -17, 2.4], heavy: true, credit: 'Ferrari Daytona SP3 by vecarz · CC BY-NC-SA 4.0'}
-];
-const HERO_TREES = [];
-for (let x = -33; x <= -12; x += 7) HERO_TREES.push([x, 28.6]);
-for (let z = -12; z <= 22; z += 8.5) HERO_TREES.push([-39.6, z]);
-[[60.5, 4], [60.5, 13], [60.5, 22], [27, 30.5], [58.5, -44.5], [52, -48]].forEach(p => HERO_TREES.push(p));
-const nearHero = (x, z) => HERO_CARS.some(c => Math.hypot(c.at[0] - x, c.at[1] - z) < 2.6);
-const mixers = [];
-/* the same files stored as assets of the Claude artifact, where .glb is not served as a page file */
-const BLOB = {'tree': 'aaecdb12c679277d3be7eff92d788094', 'pontiac-gto': '29d58215172c04c73b846cfe5b21f32d', 'koenigsegg': '8c2c13fe77d6e77c456b6d2f045aa0fb', 'zis-101a': '7ede719143c65dbcfc2bb3ce926522b6',
-  'range-rover': 'f61211662c2f57021766dd3bbd499217', 'lamborghini': '199aa4943b3a64799bc5d9261b0360d6', 'pontiac-g8': '14160b75d2e8739c44100f0ac6b8dc4a', 'ferrari': '389b68a7bb23fa9897a8ab8e411b31ca'};
-async function loadModel(loader, name, path) {
-  try { return await loader.loadAsync(path); }
-  catch (e) { if (!BLOB[name]) throw e; return loader.loadAsync('/_blob/' + BLOB[name]); }
-}
-async function loadModels() {
-  const pill = $('#mload'), loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-  const cars = HERO_CARS.filter(c => !mobile || !c.heavy), total = cars.length + 1; let done = 0;
-  const show = () => { pill.textContent = `Loading cars and trees ${done}/${total}`; pill.hidden = done >= total; };
-  const credit = t => { const c = $('#credits'); c.hidden = false; const li = document.createElement('li'); li.textContent = t; c.querySelector('ul').appendChild(li); };
-  const tidy = root => root.traverse(o => {
-    if (!o.isMesh) return; o.castShadow = o.receiveShadow = true;
-    (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { if (m.transmission > 0) { m.transmission = 0; m.transparent = true; m.opacity = Math.min(m.opacity, .35); m.depthWrite = false; } });
-  });
-  const fit = (root, size, byHeight) => {
-    root.updateMatrixWorld(true);
-    const b = new THREE.Box3().setFromObject(root), sz = b.getSize(new V3()), c = b.getCenter(new V3());
-    root.position.set(-c.x, -b.min.y, -c.z);
-    const inner = new THREE.Group(); inner.add(root);
-    inner.scale.setScalar(size / (byHeight ? sz.y : Math.max(sz.x, sz.z)));
-    if (!byHeight && sz.z > sz.x) inner.rotation.y = PI / 2;
-    const outer = new THREE.Group(); outer.add(inner); return outer;
-  };
-  show();
-  try {
-    const g = await loadModel(loader, 'tree', 'models/tree.glb'); tidy(g.scene);
-    HERO_TREES.forEach(([x, z], i) => {
-      const t = fit(SkeletonUtils.clone(g.scene), rr(7, 10), true); t.position.set(x, 0, z); t.rotation.y = R() * 6; world.add(t);
-      if (g.animations.length) { const mx = new THREE.AnimationMixer(t); const a = mx.clipAction(g.animations[0]); a.time = R() * 3; a.timeScale = rr(.7, 1.1); a.play(); mixers.push(mx); }
-    });
-    credit('Tree Animate by RandyGF · CC BY 4.0');
-  } catch (e) { console.warn('tree model', e); }
-  done++; show();
-  for (const c of cars) {
-    try {
-      const g = await loadModel(loader, c.file, `models/cars/${c.file}.glb`); tidy(g.scene);
-      const car = fit(g.scene, c.len); car.position.set(c.at[0], 0, c.at[1]); car.rotation.y = c.at[2]; world.add(car); credit(c.credit);
-    } catch (e) { console.warn('car model', c.file, e); }
-    done++; show();
-  }
-}
 function buildCars() {
   const cols = ['#f2f2f0', '#1d1f22', '#8e9399', '#b3261e', '#f2f2f0', '#2b4a7a', '#d9d4c8', '#5a5f66'];
   const parked = kit([[G.carBody, MAT.paint, true], [G.carParts, [MAT.carGlass, MAT.tyre]]]);
-  for (let z = -74.7; z < -42; z += 2.6) if (R() < .45 && !nearHero(59.5, z + 1.3)) parked.add(59.5, 0, z + 1.3, 0, 1, 1, pick(cols));
-  for (let x = 29.3; x < 61; x += 2.6) if (R() < .4 && !nearHero(x + 1.3, 27.5)) parked.add(x + 1.3, 0, 27.5, PI / 2, 1, 1, pick(cols));
+  for (let z = -74.7; z < -42; z += 2.6) if (R() < .45) parked.add(59.5, 0, z + 1.3, 0, 1, 1, pick(cols));
+  for (let x = 29.3; x < 61; x += 2.6) if (R() < .4) parked.add(x + 1.3, 0, 27.5, PI / 2, 1, 1, pick(cols));
+  parked.add(52, 0, -17, 2.4, 1, 1, '#f2f2f0'); parked.add(51, 0, -1, 1.2, 1, 1, '#1d1f22');
   for (let gx = -42; gx < 56; gx += 16) for (let gz = 42; gz < 92; gz += 14) for (let k = 0; k < 4; k++) if (R() < .22) parked.add(gx + k * 2.6 + 1.3, 0, gz, PI / 2 + .55, 1, 1, pick(cols));
   parked.build(world);
   const n = 14, body = new THREE.InstancedMesh(G.carBody, MAT.paint, n), parts = new THREE.InstancedMesh(G.carParts, [MAT.carGlass, MAT.tyre], n);
@@ -1206,7 +1145,6 @@ function loop() {
     if (tween.k >= 1) { tween = null; if (tour) tourArrive(); }
   } else if (tour) tourTick(dt);
   if (walking) walkStep(dt); else { controls.update(); if (camera.position.y < .6) camera.position.y = .6; }
-  for (const mx of mixers) mx.update(dt);
   moveCars(dt); render(); updateLabels(); watchPerf(dt);
 }
 
@@ -1283,6 +1221,5 @@ async function main() {
   goView(VIEWS[start] ? start : 'aerial', true);
   renderer.setAnimationLoop(loop);
   loadEl.classList.add('done');
-  setTimeout(() => loadModels().catch(e => console.warn(e)), 400);
 }
 main().catch(err => { console.error(err); setLoad('The 3D view could not start on this device (' + (err && err.message || 'WebGL error') + ').'); });
