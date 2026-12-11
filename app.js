@@ -766,6 +766,13 @@ for (let z = -12; z <= 22; z += 8.5) HERO_TREES.push([-39.6, z]);
 [[60.5, 4], [60.5, 13], [60.5, 22], [27, 30.5], [58.5, -44.5], [52, -48]].forEach(p => HERO_TREES.push(p));
 const nearHero = (x, z) => HERO_CARS.some(c => Math.hypot(c.at[0] - x, c.at[1] - z) < 2.6);
 const mixers = [];
+/* the same files stored as assets of the Claude artifact, where .glb is not served as a page file */
+const BLOB = {'tree': 'aaecdb12c679277d3be7eff92d788094', 'pontiac-gto': '29d58215172c04c73b846cfe5b21f32d', 'koenigsegg': '8c2c13fe77d6e77c456b6d2f045aa0fb', 'zis-101a': '7ede719143c65dbcfc2bb3ce926522b6',
+  'range-rover': 'f61211662c2f57021766dd3bbd499217', 'lamborghini': '199aa4943b3a64799bc5d9261b0360d6', 'pontiac-g8': '14160b75d2e8739c44100f0ac6b8dc4a', 'ferrari': '389b68a7bb23fa9897a8ab8e411b31ca'};
+async function loadModel(loader, name, path) {
+  try { return await loader.loadAsync(path); }
+  catch (e) { if (!BLOB[name]) throw e; return loader.loadAsync('/_blob/' + BLOB[name]); }
+}
 async function loadModels() {
   const pill = $('#mload'), loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   const cars = HERO_CARS.filter(c => !mobile || !c.heavy), total = cars.length + 1; let done = 0;
@@ -786,7 +793,7 @@ async function loadModels() {
   };
   show();
   try {
-    const g = await loader.loadAsync('models/tree.glb'); tidy(g.scene);
+    const g = await loadModel(loader, 'tree', 'models/tree.glb'); tidy(g.scene);
     HERO_TREES.forEach(([x, z], i) => {
       const t = fit(SkeletonUtils.clone(g.scene), rr(7, 10), true); t.position.set(x, 0, z); t.rotation.y = R() * 6; world.add(t);
       if (g.animations.length) { const mx = new THREE.AnimationMixer(t); const a = mx.clipAction(g.animations[0]); a.time = R() * 3; a.timeScale = rr(.7, 1.1); a.play(); mixers.push(mx); }
@@ -796,7 +803,7 @@ async function loadModels() {
   done++; show();
   for (const c of cars) {
     try {
-      const g = await loader.loadAsync(`models/cars/${c.file}.glb`); tidy(g.scene);
+      const g = await loadModel(loader, c.file, `models/cars/${c.file}.glb`); tidy(g.scene);
       const car = fit(g.scene, c.len); car.position.set(c.at[0], 0, c.at[1]); car.rotation.y = c.at[2]; world.add(car); credit(c.credit);
     } catch (e) { console.warn('car model', c.file, e); }
     done++; show();
