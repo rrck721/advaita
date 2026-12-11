@@ -915,7 +915,7 @@ function buildDims() {
 const VIEWS = {
   aerial: {name: 'Aerial', p: [118, 72, 78], t: [-6, 0, -22]},
   site: {name: 'Site plan', p: [0, 250, 9], t: [0, 0, 8.9]},
-  cutaway: {name: 'Cutaway', p: [52, 74, 22], t: [-10, 0, -50], roof: false},
+  cutaway: {name: 'Cutaway', p: [52, 74, 22], t: [-10, 0, -50]},
   road: {name: 'From the road', p: [91, 2.4, -27], t: [40, 6, -27]},
   gate: {name: 'Gate', p: [80, 1.7, -10], t: [50, 4, -30]},
   porch: {name: 'Entrance porch', p: [63, 1.7, -11], t: [44, 4.5, -25], eye: true},
@@ -942,30 +942,59 @@ controls.enableDamping = true; controls.dampingFactor = .08; controls.maxPolarAn
 controls.target.set(-6, 0, -22);
 let current = 'aerial', tween = null, roofOn = true;
 
-function setRoof(on) { roofOn = on; roofGroup.visible = on; $('#tRoof').checked = on; }
+function setRoof(on) { roofOn = on; roofGroup.visible = on; $('#tRoof').checked = on; store.set('roof', on); }
 function viewTarget(v) {
   const p = new V3(...v.p), t = new V3(...v.t);
   return v.eye ? {p, t: p.clone().add(t.sub(p).normalize().multiplyScalar(6))} : {p, t};
 }
-function goView(key, instant = false) {
+function goView(key, instant = false, fromTour = false) {
   const v = VIEWS[key]; if (!v) return;
+  if (!fromTour) stopTour();
   current = key; exitWalk(true);
   $$('#views .vbtn').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === key)));
   $('#viewName').textContent = v.name;
   try { history.replaceState(null, '', '#' + key); } catch {}
-  const {p, t} = viewTarget(v), wantRoof = v.roof !== false;
-  if (instant || reduced) { camera.position.copy(p); controls.target.copy(t); setRoof(wantRoof); tween = null; controls.update(); return; }
+  const {p, t} = viewTarget(v);
+  if (instant || reduced) { camera.position.copy(p); controls.target.copy(t); tween = null; controls.update(); if (fromTour && tour) tourArrive(); return; }
   const dist = camera.position.distanceTo(p);
-  if (!wantRoof || dist > 30) setRoof(false);
-  tween = {fp: camera.position.clone(), ft: controls.target.clone(), tp: p, tt: t, k: 0, dur: Math.min(2.6, 1.1 + dist / 160), lift: Math.min(45, dist * .22), roof: wantRoof};
+  tween = {fp: camera.position.clone(), ft: controls.target.clone(), tp: p, tt: t, k: 0, dur: Math.min(2.6, 1.1 + dist / 160), lift: Math.min(45, dist * .22)};
 }
 const ease = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
 
 /* tour */
-const TOUR = ['road', 'gate', 'porch', 'lobby', 'ballroom', 'stage', 'counter', 'lawn', 'aerial'];
-let tour = null;
-function startTour() { tour = {i: 0, hold: 0}; $('#bTour').setAttribute('aria-pressed', 'true'); goView(TOUR[0]); }
-function stopTour() { if (!tour) return; tour = null; $('#bTour').setAttribute('aria-pressed', 'false'); }
+const TOUR = [
+  {v: 'aerial'}, {v: 'site'}, {v: 'cutaway'}, {v: 'road'}, {v: 'gate'}, {v: 'porch'}, {v: 'forecourt'}, {v: 'lobby'},
+  {v: 'ballroom', ball: ['reception', 'theatre', 'round'], each: 3.2},
+  {v: 'stage'}, {v: 'corner'}, {v: 'counter'},
+  {v: 'lawn', lawn: ['empty', 'round', 'theatre', 'reception', 'lounge'], each: 2.8},
+  {v: 'lawnEye'}, {v: 'parking'},
+  {v: 'aerial', night: true, hold: 5}, {v: 'porch', night: true}, {v: 'lawnEye', night: true, lawn: ['round'], each: 4}
+];
+let tour = null, setBall = null, setLawn = null, curBall = '', curLawn = '';
+function tourGo(i) {
+  tour.i = i; tour.hold = 0; tour.k = -1; const st = TOUR[i];
+  if (!!st.night !== night) setNight(!!st.night, false);
+  goView(st.v, false, true);
+}
+function tourArrive() { tour.hold = 0; tour.k = 0; const st = TOUR[tour.i]; if (st.ball) setBall(st.ball[0], false); if (st.lawn) setLawn(st.lawn[0], false); }
+function tourTick(dt) {
+  if (tour.k < 0) return;
+  tour.hold += dt; const st = TOUR[tour.i], list = st.ball || st.lawn;
+  const len = list ? list.length * st.each : st.hold || 3.4;
+  if (list) { const k = Math.min(list.length - 1, Math.floor(tour.hold / st.each)); if (k !== tour.k) { tour.k = k; (st.ball ? setBall : setLawn)(list[k], false); } }
+  const d = new V3().subVectors(controls.target, camera.position).normalize().multiplyScalar(dt * .8); camera.position.add(d); controls.target.add(d);
+  if (tour.hold > len) tourGo((tour.i + 1) % TOUR.length);
+}
+function startTour() {
+  exitWalk(true); tour = {i: 0, hold: 0, k: -1, saved: {ball: curBall, lawn: curLawn, night}};
+  $('#bTour').setAttribute('aria-pressed', 'true'); $('#bTour span').textContent = 'Stop'; $('#bTour path').setAttribute('d', 'M7 7h10v10H7z'); $('#hint').textContent = 'Tour playing · Stop or Esc to end';
+  tourGo(0);
+}
+function stopTour() {
+  if (!tour) return; const sv = tour.saved; tour = null;
+  $('#bTour').setAttribute('aria-pressed', 'false'); $('#bTour span').textContent = 'Tour'; $('#bTour path').setAttribute('d', 'M8 5.5v13l11-6.5z'); $('#hint').textContent = 'Drag to rotate · scroll or pinch to zoom · right-drag to pan';
+  if (curBall !== sv.ball) setBall(sv.ball, false); if (curLawn !== sv.lawn) setLawn(sv.lawn, false); if (night !== sv.night) setNight(sv.night, false);
+}
 
 /* walk mode */
 let walking = false, yaw = 0, pitch = 0; const keys = {};
@@ -981,7 +1010,7 @@ function enterWalk() {
   stopTour(); tween = null; walking = true; controls.enabled = false; viewer.classList.add('walking');
   $('#bWalk').setAttribute('aria-pressed', 'true'); $('#hint').textContent = 'Drag to look · W A S D or arrow keys to move · Shift to run · Esc to exit';
   const p = camera.position;
-  if (p.y > 6 || Math.abs(p.x) > 140 || Math.abs(p.z) > 140) { camera.position.set(61, 1.7, -19); yaw = PI / 2 - .25; pitch = 0; setRoof(true); }
+  if (p.y > 6 || Math.abs(p.x) > 140 || Math.abs(p.z) > 140) { camera.position.set(61, 1.7, -19); yaw = PI / 2 - .25; pitch = 0; }
   else { const d = new V3().subVectors(controls.target, p); yaw = Math.atan2(-d.x, -d.z); pitch = Math.max(-1, Math.min(1, Math.atan2(d.y, Math.hypot(d.x, d.z)))); }
   $('#viewName').textContent = 'Walking'; renderer.domElement.focus();
 }
@@ -1003,16 +1032,16 @@ function walkStep(dt) {
 }
 const KEYMAP = {KeyW: 'f', ArrowUp: 'f', KeyS: 'b', ArrowDown: 'b', KeyA: 'sl', KeyD: 'sr', ArrowLeft: 'l', ArrowRight: 'r', ShiftLeft: 'Shift', ShiftRight: 'Shift'};
 addEventListener('keydown', e => {
-  if (e.target.matches('input')) return;
-  if (e.key === 'Escape') { if ($('#shot').classList.contains('on')) closeShot(); else if (walking) exitWalk(); }
+  if (e.target.matches && e.target.matches('input')) return;
+  if (e.key === 'Escape') { if ($('#shot').classList.contains('on')) closeShot(); else if (tour) stopTour(); else if (walking) exitWalk(); }
   if (walking && KEYMAP[e.code]) { keys[KEYMAP[e.code]] = true; e.preventDefault(); }
 });
 addEventListener('keyup', e => { if (KEYMAP[e.code]) keys[KEYMAP[e.code]] = false; });
 let drag = null;
-renderer.domElement.addEventListener('pointerdown', e => { stopTour(); if (tween) tween = null; if (walking) { drag = {x: e.clientX, y: e.clientY}; renderer.domElement.setPointerCapture(e.pointerId); } });
+renderer.domElement.addEventListener('pointerdown', e => { if (tween && !tour) tween = null; if (walking) { drag = {x: e.clientX, y: e.clientY}; renderer.domElement.setPointerCapture(e.pointerId); } });
 renderer.domElement.addEventListener('pointermove', e => { if (!walking || !drag) return; yaw -= (e.clientX - drag.x) * .0045; pitch = Math.max(-1.2, Math.min(1.2, pitch - (e.clientY - drag.y) * .0045)); drag = {x: e.clientX, y: e.clientY}; });
 renderer.domElement.addEventListener('pointerup', () => { drag = null; });
-renderer.domElement.addEventListener('wheel', () => { stopTour(); tween = null; }, {passive: true});
+renderer.domElement.addEventListener('wheel', () => { if (!tour) tween = null; }, {passive: true});
 $$('#walkpad button').forEach(b => {
   const k = b.dataset.k, on = e => { e.preventDefault(); keys[k] = true; }, off = () => { keys[k] = false; };
   b.addEventListener('pointerdown', on); b.addEventListener('pointerup', off); b.addEventListener('pointerleave', off); b.addEventListener('pointercancel', off);
@@ -1039,8 +1068,8 @@ function pickEnv() {
   scene.environment = ENV[mode];
   scene.environmentIntensity = mode === 'room' ? (night ? .32 : .42) : mode === 'night' ? .35 : .6;
 }
-function setNight(on) {
-  night = on; $('#tNight').checked = on; store.set('night', on);
+function setNight(on, persist = true) {
+  night = on; $('#tNight').checked = on; if (persist) store.set('night', on);
   hemi.intensity = on ? .12 : 1.0; hemi.color.set(on ? 0x4a5d8a : 0xd6e6ff); hemi.groundColor.set(on ? 0x1a140e : 0x6b5a42);
   sun.intensity = on ? .16 : 3.3; sun.color.set(on ? 0x9fb4ff : 0xfff0da);
   sun.position.set(on ? -60 : 75, on ? 90 : 115, on ? 50 : 70);
@@ -1113,12 +1142,8 @@ function loop() {
     tween.k = Math.min(1, tween.k + dt / tween.dur); const e = ease(tween.k);
     camera.position.lerpVectors(tween.fp, tween.tp, e); camera.position.y += Math.sin(PI * e) * tween.lift;
     controls.target.lerpVectors(tween.ft, tween.tt, e);
-    if (tween.k >= 1) { setRoof(tween.roof); tween = null; if (tour) tour.hold = 0; }
-  } else if (tour) {
-    tour.hold += dt;
-    const d = new V3().subVectors(controls.target, camera.position).normalize().multiplyScalar(dt * .9); camera.position.add(d); controls.target.add(d);
-    if (tour.hold > 3.2) { tour.i++; if (tour.i >= TOUR.length) stopTour(); else goView(TOUR[tour.i]); }
-  }
+    if (tween.k >= 1) { tween = null; if (tour) tourArrive(); }
+  } else if (tour) tourTick(dt);
   if (walking) walkStep(dt); else { controls.update(); if (camera.position.y < .6) camera.position.y = .6; }
   moveCars(dt); render(); updateLabels(); watchPerf(dt);
 }
@@ -1138,14 +1163,15 @@ function buildUI() {
   $('#phPrev').addEventListener('click', () => ph.scrollBy({left: -ph.clientWidth * .8, behavior: 'smooth'}));
   $('#phNext').addEventListener('click', () => ph.scrollBy({left: ph.clientWidth * .8, behavior: 'smooth'}));
   const seg = (id, key, def, fn) => {
-    const el = $(id), set = v => { el.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === v))); store.set(key, v); fn(v); };
-    el.addEventListener('click', e => { const b = e.target.closest('button'); if (b) set(b.dataset.v); });
-    let v = store.get(key, def); if (!el.querySelector(`[data-v="${v}"]`)) v = def; set(v);
+    const el = $(id), set = (v, persist = true) => { el.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === v))); if (persist) store.set(key, v); fn(v); };
+    el.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (tour) tour.saved[key] = b.dataset.v; set(b.dataset.v); });
+    let v = store.get(key, def); if (!el.querySelector(`[data-v="${v}"]`)) v = def; set(v); return set;
   };
-  seg('#ballLayout', 'ball', 'reception', v => { $('#cap1').innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Ballroom'; $('#cap1').append(b, ' · ' + buildBall(v)); });
-  seg('#lawnLayout', 'lawn', 'empty', v => { $('#cap2').innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Lawn'; $('#cap2').append(b, ' · ' + buildLawnLayout(v)); });
+  setBall = seg('#ballLayout', 'ball', 'reception', v => { curBall = v; $('#cap1').innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Ballroom'; $('#cap1').append(b, ' · ' + buildBall(v)); });
+  setLawn = seg('#lawnLayout', 'lawn', 'empty', v => { curLawn = v; $('#cap2').innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Lawn'; $('#cap2').append(b, ' · ' + buildLawnLayout(v)); });
   $('#tRoof').addEventListener('change', e => { tween = null; setRoof(e.target.checked); });
-  $('#tNight').addEventListener('change', e => setNight(e.target.checked));
+  $('#tNight').addEventListener('change', e => { if (tour) tour.saved.night = e.target.checked; setNight(e.target.checked); });
+  setRoof(store.get('roof', true));
   $('#tDims').addEventListener('change', e => { dimGroup.visible = e.target.checked; store.set('dims', e.target.checked); });
   $('#tLabels').addEventListener('change', e => store.set('labels', e.target.checked));
   $('#tLabels').checked = store.get('labels', false); $('#tDims').checked = store.get('dims', false); dimGroup.visible = $('#tDims').checked;
