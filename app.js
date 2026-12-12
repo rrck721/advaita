@@ -330,6 +330,7 @@ function makeMaterials() {
     gWindow: glow(0xffd9a6, .06, 1.1, {color: 0x1c2228, roughness: .1, metalness: .5}),
     gHead: glow(0xfff4dc, .5, 5),
     gTail: glow(0xff2414, .45, 3.5),
+    gStreet: glow(0xffe6b8, .08, 6),
   };
   MAT.carSet = [MAT.carGlass, MAT.tyre, MAT.rim, MAT.gHead, MAT.gTail, MAT.black];
 }
@@ -369,24 +370,29 @@ function leafCards(n, size, sy = 1) {
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3)); return g;
 }
-function carGeometry() {
+const CAR_STYLES = {
+  sedan: {body: [[-2.14, .32], [-2.2, .5], [-2.16, .74], [-2.02, .85], [-1.4, .9], [.85, .9], [1.5, .84], [2.02, .74], [2.16, .6], [2.18, .44], [2.1, .32]],
+    glass: [[-1.6, .92], [-1.22, 1.3], [-1.0, 1.37], [.22, 1.39], [.46, 1.33], [1.1, .92]], roof: [1.5, -.37, 1.43], pillars: [-.36], py: [1.16, .5], wx: 1.36, wr: .33, W: 1.82, fx: 2.23, rx: -2.25, ly: .66},
+  suv: {body: [[-2.16, .4], [-2.24, .62], [-2.22, .96], [-2.08, 1.04], [.95, 1.04], [1.6, .98], [2.08, .86], [2.2, .68], [2.22, .5], [2.14, .4]],
+    glass: [[-2.06, 1.06], [-1.96, 1.56], [-1.76, 1.64], [.25, 1.66], [.5, 1.6], [1.08, 1.06]], roof: [2.05, -.75, 1.7], pillars: [-.3, -1.3], py: [1.36, .56], wx: 1.38, wr: .38, W: 1.92, fx: 2.27, rx: -2.29, ly: .8},
+  hatch: {body: [[-1.84, .32], [-1.9, .5], [-1.88, .78], [-1.74, .88], [.75, .9], [1.3, .84], [1.74, .74], [1.88, .6], [1.9, .44], [1.82, .32]],
+    glass: [[-1.8, .92], [-1.62, 1.36], [-1.42, 1.43], [.2, 1.45], [.42, 1.39], [1.0, .92]], roof: [1.68, -.62, 1.49], pillars: [-.3], py: [1.2, .52], wx: 1.2, wr: .32, W: 1.76, fx: 1.95, rx: -1.95, ly: .64}
+};
+function carGeometry(c) {
   const ext = (pts, width, bevel) => {
     const sh = new THREE.Shape(); pts.forEach(([x, y], i) => i ? sh.lineTo(x, y) : sh.moveTo(x, y)); sh.closePath();
     const d = width - 2 * bevel, g = new THREE.ExtrudeGeometry(sh, {depth: d, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel * .8, bevelSegments: 3});
     g.translate(0, 0, -d / 2); return g;
   };
-  const body = ext([[-2.14, .32], [-2.2, .5], [-2.16, .74], [-2.02, .85], [-1.4, .9], [.85, .9], [1.5, .84], [2.02, .74], [2.16, .6], [2.18, .44], [2.1, .32]], 1.82, .09);
-  const roof = T(new RoundedBoxGeometry(1.5, .07, 1.4, 2, .03), -.37, 1.43, 0), pillar = T(new THREE.BoxGeometry(.09, .5, 1.575), -.36, 1.16, 0);
-  const glass = ext([[-1.6, .92], [-1.22, 1.3], [-1.0, 1.37], [.22, 1.39], [.46, 1.33], [1.1, .92]], 1.56, .07);
-  const wheels = (r, w) => merge([[1.36, .8], [-1.36, .8], [1.36, -.8], [-1.36, -.8]].map(([x, z]) => T(new THREE.CylinderGeometry(r, r, w, 20), x, .33, z, PI / 2)));
+  const wz = c.W / 2 - .11, lz = c.W / 2 - .31;
+  const wheels = (r, w) => merge([[c.wx, wz], [-c.wx, wz], [c.wx, -wz], [-c.wx, -wz]].map(([x, z]) => T(new THREE.CylinderGeometry(r, r, w, 20), x, c.wr, z, PI / 2)));
   const pair = (w, h, d, x, y, z) => merge([T(new THREE.BoxGeometry(w, h, d), x, y, z), T(new THREE.BoxGeometry(w, h, d), x, y, -z)]);
   return {
-    body: merge([body, roof, pillar]),
-    parts: merge([glass, wheels(.33, .25), wheels(.2, .27), pair(.07, .12, .36, 2.23, .66, .6), pair(.07, .07, .34, -2.25, .74, .6), T(new THREE.BoxGeometry(.06, .18, 1.0), 2.25, .45, 0)], true)
+    body: merge([ext(c.body, c.W, .09), T(new RoundedBoxGeometry(c.roof[0], .07, c.W - .42, 2, .03), c.roof[1], c.roof[2], 0), ...c.pillars.map(x => T(new THREE.BoxGeometry(.09, c.py[1], c.W - .245), x, c.py[0], 0))]),
+    parts: merge([ext(c.glass, c.W - .26, .07), wheels(c.wr, .25), wheels(c.wr * .6, .27), pair(.07, .12, .36, c.fx, c.ly, lz), pair(.07, .07, .34, c.rx, c.ly + .08, lz), T(new THREE.BoxGeometry(.06, .18, 1.0), c.fx + .02, c.ly - .21, 0)], true)
   };
 }
 function makeGeometry() {
-  const car = carGeometry();
   const legs = [[-.19, -.19], [.19, -.19], [-.19, .19], [.19, .19]].map(([x, z]) => T(new THREE.BoxGeometry(.03, .46, .03), x, .23, z));
   G = {
     chairFrame: merge([...legs, T(new THREE.BoxGeometry(.03, .5, .03), -.19, .72, .2), T(new THREE.BoxGeometry(.03, .5, .03), .19, .72, .2), T(new THREE.BoxGeometry(.42, .05, .03), 0, .95, .2)]),
@@ -405,7 +411,14 @@ function makeGeometry() {
     personBody: merge([T(new THREE.CylinderGeometry(.078, .06, .86, 8), -.088, .43, 0), T(new THREE.CylinderGeometry(.078, .06, .86, 8), .088, .43, 0), T(new RoundedBoxGeometry(.38, .62, .21, 2, .08), 0, 1.15, 0),
       T(new THREE.CylinderGeometry(.046, .04, .6, 6), -.235, 1.12, 0, 0, 0, -.07), T(new THREE.CylinderGeometry(.046, .04, .6, 6), .235, 1.12, 0, 0, 0, .07)]),
     personHair: T(new THREE.SphereGeometry(.114, 12, 8, 0, PI * 2, 0, PI * .5), 0, 1.632, -.012),
-    personHead: merge([T(new THREE.SphereGeometry(.105, 14, 10), 0, 1.62, 0), T(new THREE.CylinderGeometry(.045, .05, .1, 8), 0, 1.49, 0)]),
+    personHead: merge([T(new THREE.SphereGeometry(.105, 12, 8), 0, 1.62, 0), T(new THREE.CylinderGeometry(.045, .05, .1, 8), 0, 1.49, 0)]),
+    womanBody: merge([new THREE.LatheGeometry([[0, 0], [.21, 0], [.2, .3], [.16, .7], [.125, .98], [0, .98]].map(([x, y]) => new THREE.Vector2(x, y)), 14).scale(1, 1, .82), T(new RoundedBoxGeometry(.33, .52, .19, 2, .08), 0, 1.2, 0),
+      T(new THREE.CylinderGeometry(.04, .035, .58, 6), -.205, 1.14, 0, 0, 0, -.08), T(new THREE.CylinderGeometry(.04, .035, .58, 6), .205, 1.14, 0, 0, 0, .08),
+      T(new THREE.BoxGeometry(.2, .62, .03), -.05, 1.12, -.11, 0, 0, .12)]),
+    womanHair: T(new THREE.CylinderGeometry(.095, .07, .3, 8), 0, 1.47, -.07),
+    sitBody: merge([T(new THREE.BoxGeometry(.14, .14, .46), -.09, .07, -.2), T(new THREE.BoxGeometry(.14, .14, .46), .09, .07, -.2),
+      T(new THREE.CylinderGeometry(.065, .055, .46, 8), -.09, -.2, -.4), T(new THREE.CylinderGeometry(.065, .055, .46, 8), .09, -.2, -.4), T(new RoundedBoxGeometry(.38, .6, .21, 2, .08), 0, .36, .03),
+      T(new THREE.CylinderGeometry(.046, .04, .5, 6), -.235, .34, -.08, .6), T(new THREE.CylinderGeometry(.046, .04, .5, 6), .235, .34, -.08, .6)]),
     crownCore: new THREE.IcosahedronGeometry(.6, 1),
     crownCards: leafCards(mobile ? 34 : 48, 1.05, .85),
     trunk: T(new THREE.CylinderGeometry(.13, .2, 1, 6), 0, .5, 0),
@@ -413,8 +426,9 @@ function makeGeometry() {
     shrubCore: T(new THREE.IcosahedronGeometry(.5, 1).scale(1, .7, 1), 0, .42, 0),
     shrubCards: T(leafCards(16, 1, .7).scale(.82, .82, .82), 0, .5, 0),
     potPlant: T(leafCards(18, 1, .95).scale(.5, .56, .5), 0, 1.75, 0),
-    carBody: car.body,
-    carParts: car.parts,
+    cars: {sedan: carGeometry(CAR_STYLES.sedan), suv: carGeometry(CAR_STYLES.suv), hatch: carGeometry(CAR_STYLES.hatch)},
+    streetLamp: merge([T(new THREE.CylinderGeometry(.06, .09, 7, 8), 0, 3.5, 0), T(new THREE.BoxGeometry(1.7, .07, .07), .8, 6.96, 0)]),
+    streetHead: T(new THREE.BoxGeometry(.55, .06, .2), 1.45, 6.9, 0),
     umbrella: merge([T(new THREE.ConeGeometry(1.6, .6, 8, 1, true), 0, 2.5, 0)]),
     pole: T(new THREE.CylinderGeometry(.03, .03, 2.5, 6), 0, 1.25, 0)
   };
@@ -856,30 +870,38 @@ function buildLandscape() {
   noAO.push(shrubs.build(world)[1]);
 }
 
-let roadCars;
+let roadCars = [];
 function buildCars() {
-  const cols = ['#f2f2f0', '#1d1f22', '#8e9399', '#b3261e', '#f2f2f0', '#2b4a7a', '#d9d4c8', '#5a5f66'];
-  const parked = kit([[G.carBody, MAT.paint, true], [G.carParts, MAT.carSet]]), tall = () => pick([1, 1, 1, 1.14]);
-  for (let z = -74.7; z < -42; z += 2.6) if (R() < .45) parked.add(59.5, 0, z + 1.3, pick([0, PI]), rr(.94, 1.02), tall(), pick(cols));
-  for (let x = 29.3; x < 61; x += 2.6) if (R() < .4) parked.add(x + 1.3, 0, 27.5, PI / 2, rr(.94, 1.02), tall(), pick(cols));
-  parked.add(52, 0, -17, 2.4, 1, 1, '#f2f2f0'); parked.add(51, 0, -1, 1.2, 1, 1, '#1d1f22');
-  for (let gx = -42; gx < 56; gx += 16) for (let gz = 42; gz < 92; gz += 14) for (let k = 0; k < 4; k++) if (R() < .22) parked.add(gx + k * 2.6 + 1.3, 0, gz, PI / 2 + .55, rr(.94, 1.02), tall(), pick(cols));
-  parked.build(world);
-  const n = 14, body = new THREE.InstancedMesh(G.carBody, MAT.paint, n), parts = new THREE.InstancedMesh(G.carParts, MAT.carSet, n);
-  body.frustumCulled = parts.frustumCulled = false; body.castShadow = parts.castShadow = true;
-  roadCars = {body, parts, cars: Array.from({length: n}, (_, i) => ({lane: [68.9, 73.9, 80.1, 85.2][i % 4], z: rr(-380, 380), v: rr(9, 16) * (i % 4 < 2 ? -1 : 1)}))};
-  roadCars.cars.forEach((c, i) => body.setColorAt(i, _c.set(pick(cols))));
-  body.instanceColor.needsUpdate = true;
-  world.add(body, parts);
+  const cols = ['#f2f2f0', '#1d1f22', '#8e9399', '#b3261e', '#f2f2f0', '#2b4a7a', '#d9d4c8', '#5a5f66', '#c9c9c6', '#3a3d42'];
+  const kits = {}; for (const k in G.cars) kits[k] = kit([[G.cars[k].body, MAT.paint, true], [G.cars[k].parts, MAT.carSet]]);
+  const park = (x, z, ry, col) => kits[pick(['sedan', 'sedan', 'suv', 'suv', 'hatch'])].add(x, 0, z, ry, rr(.96, 1.02), 1, col ?? pick(cols));
+  for (let z = -74.7; z < -42; z += 2.6) if (R() < .45) park(59.5, z + 1.3, pick([0, PI]));
+  for (let x = 29.3; x < 61; x += 2.6) if (R() < .4) park(x + 1.3, 27.5, PI / 2);
+  park(52, -17, 2.4, '#f2f2f0'); park(51, -1, 1.2, '#1d1f22');
+  for (let gx = -42; gx < 56; gx += 16) for (let gz = 42; gz < 92; gz += 14) for (let k = 0; k < 4; k++) if (R() < .22) park(gx + k * 2.6 + 1.3, gz, PI / 2 + .55);
+  for (const k in kits) kits[k].build(world);
+  let li = 0;
+  for (const [k, n] of [['sedan', 6], ['suv', 4], ['hatch', 4]]) {
+    const body = new THREE.InstancedMesh(G.cars[k].body, MAT.paint, n), parts = new THREE.InstancedMesh(G.cars[k].parts, MAT.carSet, n);
+    body.frustumCulled = parts.frustumCulled = false; body.castShadow = parts.castShadow = true;
+    const cars = Array.from({length: n}, () => { const l = li++ % 4; return {lane: [68.9, 73.9, 80.1, 85.2][l], z: rr(-380, 380), v: rr(9, 16) * (l < 2 ? -1 : 1)}; });
+    cars.forEach((c, i) => body.setColorAt(i, _c.set(pick(cols)))); body.instanceColor.needsUpdate = true;
+    world.add(body, parts); roadCars.push({body, parts, cars});
+  }
+  // street lamps on both footpaths
+  const lamps = kit([[G.streetLamp, MAT.trim], [G.streetHead, MAT.gStreet]]);
+  for (let z = -380; z <= 380; z += 28) { if (z < -40 || z > -14) lamps.add(65.3, 0, z + 6); lamps.add(88.9, 0, z - 8, PI); }
+  lamps.build(world);
 }
 function moveCars(dt) {
-  if (!roadCars) return;
-  roadCars.cars.forEach((c, i) => {
-    c.z += c.v * dt; if (c.z > 400) c.z = -400; if (c.z < -400) c.z = 400;
-    _o.position.set(c.lane, 0, c.z); _o.rotation.set(0, c.v > 0 ? -PI / 2 : PI / 2, 0); _o.scale.set(1, 1, 1); _o.updateMatrix();
-    roadCars.body.setMatrixAt(i, _o.matrix); roadCars.parts.setMatrixAt(i, _o.matrix);
-  });
-  roadCars.body.instanceMatrix.needsUpdate = roadCars.parts.instanceMatrix.needsUpdate = true;
+  for (const g of roadCars) {
+    g.cars.forEach((c, i) => {
+      c.z += c.v * dt; if (c.z > 400) c.z = -400; if (c.z < -400) c.z = 400;
+      _o.position.set(c.lane, 0, c.z); _o.rotation.set(0, c.v > 0 ? -PI / 2 : PI / 2, 0); _o.scale.set(1, 1, 1); _o.updateMatrix();
+      g.body.setMatrixAt(i, _o.matrix); g.parts.setMatrixAt(i, _o.matrix);
+    });
+    g.body.instanceMatrix.needsUpdate = g.parts.instanceMatrix.needsUpdate = true;
+  }
 }
 
 const PEOPLE_COLS = ['#2d2a33', '#7a2832', '#e9e2d4', '#3b4f6b', '#b88a3e', '#5a3f63', '#1f1f22', '#c95b3c', '#8c8f74', '#d8c2a0'];
@@ -894,15 +916,31 @@ function buildPeople() {
 }
 
 /* ================= LAYOUTS ================= */
-function personKit() { return kit([[G.personBody, MAT.person, true], [G.personHead, MAT.skin], [G.personHair, MAT.hair]]); }
+const SARI_COLS = ['#b3264a', '#0f6e6a', '#d08a1e', '#7a2c8c', '#c2385a', '#1f5fa8', '#e2b23c', '#2e8b57', '#d4567a', '#8c1c2c'], SKIN = ['#ffffff', '#ecd6c2', '#d9b89c', '#f5e6d6'];
+let showPeople = store.get('people', true);
+/* a crowd: standing men and women, plus people seated on chairs and sofas */
+function personKit() {
+  const man = kit([[G.personBody, MAT.person, true]]), woman = kit([[G.womanBody, MAT.person, true], [G.womanHair, MAT.hair]]), sit = kit([[G.sitBody, MAT.person, true]]);
+  const head = kit([[G.personHead, MAT.skin, true], [G.personHair, MAT.hair]]);
+  return {
+    add(x, y, z, ry, s = 1, sy = s, col) {
+      if (R() < .5) { woman.add(x, y, z, ry, s * .95, sy * .93, pick(SARI_COLS)); head.add(x, y, z, ry, s * .95, sy * .93, pick(SKIN)); }
+      else { man.add(x, y, z, ry, s, sy, col); head.add(x, y, z, ry, s, sy, pick(SKIN)); }
+    },
+    sit(x, y, z, ry) { sit.add(x, y, z, ry, 1, 1, pick(R() < .5 ? SARI_COLS : PEOPLE_COLS)); head.add(x, y - .78, z, ry, 1, 1, pick(SKIN)); },
+    build(g) { const ms = [man, woman, sit, head].flatMap(k => k.build(g)); ms.forEach(m => { m.userData.people = true; m.visible = showPeople; }); return ms; }
+  };
+}
+function seatChair(pk, x, y, z, ry, p = .4) { if (R() < p) pk.sit(x, y + .53, z, ry); }
+function seatSofa(pk, x, y, z, ry, p = .35) { for (const lx of [-.62, 0, .62]) if (R() < p) pk.sit(x + lx * Math.cos(ry) - .08 * Math.sin(ry), y + .54, z - lx * Math.sin(ry) - .08 * Math.cos(ry), ry); }
 function chairKit() { return kit([[G.chairFrame, MAT.gold], [G.chairPad, MAT.chairPad]]); }
 function tableKit() { return kit([[G.tableCloth, MAT.cloth], [G.vase, MAT.gold], [G.flowers, MAT.flower, true]]); }
 function sofaKit() { return kit([[G.sofa, MAT.sofa], [G.sofaLegs, MAT.copper]]); }
-function roundTables(tk, ck, cx, cz, n = 10) {
-  tk.add(cx, 0, cz, 0, 1, 1, pick(['#e7a3a8', '#f3e3c3', '#d9b04f', '#f6f0e4', '#c46a7a']));
-  for (let k = 0; k < n; k++) { const a = k / n * PI * 2; ck.add(cx + 1.35 * Math.cos(a), 0, cz + 1.35 * Math.sin(a), PI / 2 - a); }
+function roundTables(tk, ck, pk, cx, cz, y, n = 10) {
+  tk.add(cx, y, cz, 0, 1, 1, pick(['#e7a3a8', '#f3e3c3', '#d9b04f', '#f6f0e4', '#c46a7a']));
+  for (let k = 0; k < n; k++) { const a = k / n * PI * 2, x = cx + 1.35 * Math.cos(a), z = cz + 1.35 * Math.sin(a); ck.add(x, y, z, PI / 2 - a); seatChair(pk, x, y, z, PI / 2 - a); }
 }
-function buffetLine(bk, dk, x0, x1, z, rot = 0) { for (let x = x0; x <= x1 - 3; x += 3.1) { bk.add(x + 1.5, 0, z, rot); dk.add(x + 1.5, 0, z, rot); } }
+function buffetLine(bk, dk, x0, x1, z, y) { for (let x = x0; x <= x1 - 3; x += 3.1) { bk.add(x + 1.5, y, z); dk.add(x + 1.5, y, z); } }
 
 function stageSet(group, s, led, lift) {
   const y = lift ?? 0, deck = slab(s.x0, s.x1, y, y + s.h, s.z0, s.z1, MAT.black, group);
@@ -936,7 +974,7 @@ function buildBall(kind) {
     const blocks = [18, 24, 18], pitch = .56, aisle = 2;
     let z = HC.z - (60 * pitch + 2 * aisle) / 2; const zs = [];
     blocks.forEach(n => { for (let i = 0; i < n; i++) zs.push(z + pitch * (i + .5)); z += n * pitch + aisle; });
-    for (let r = 0; r < 25; r++) zs.forEach(zz => ck.add(-39.4 + r, y, zz, PI / 2));
+    for (let r = 0; r < 25; r++) zs.forEach(zz => { ck.add(-39.4 + r, y, zz, PI / 2); seatChair(pk, -39.4 + r, y, zz, PI / 2); });
     slab(-11, -6.5, y, y + .4, HC.z - 3, HC.z + 3, MAT.black, g);
     slab(-10, -7.6, y + .4, y + 1.3, HC.z - 2.2, HC.z + 2.2, MAT.trim, g);
     label('FOH / operator desk', '', -8.5, y + 2.8, HC.z, 'inside', '', 'ball');
@@ -944,18 +982,18 @@ function buildBall(kind) {
     people(pk, [[33, y, HC.z - 9], [33, y, HC.z - 3], [33, y, HC.z + 3], [-8.6, y + .4, HC.z + .5]]);
     text = `${(25 * 60).toLocaleString('en-IN')} seats · theatre style`;
   } else if (kind === 'round') {
-    for (let c = 0; c < 10; c++) for (let r = 0; r < 9; r++) roundTables(tk, ck, -33 + c * 4.5, HC.z + (r - 4) * 4.25);
+    for (let c = 0; c < 10; c++) for (let r = 0; r < 9; r++) roundTables(tk, ck, pk, -33 + c * 4.5, HC.z + (r - 4) * 4.25, y);
     slab(-42.4, -36.2, y, y + .03, HC.z - 8, HC.z + 8, MAT.marble, g, {tile: [2], shadow: false});
-    for (let i = 0; i < 5; i++) buffetLine(bk, dk, 14, 35, HC.z - 14 + i * 7);
-    people(pk, Array.from({length: 14}, () => [rr(14, 35), y, HC.z - 15 + Math.floor(R() * 5) * 7 + 1.2]));
+    for (let i = 0; i < 5; i++) buffetLine(bk, dk, 14, 35, HC.z - 14 + i * 7, y);
+    people(pk, Array.from({length: 14}, () => [rr(14, 35), y, HC.z - 14 + Math.floor(R() * 5) * 7 + 1.15]));
     text = `${(90 * 10).toLocaleString('en-IN')} seats · 90 tables of 10`;
   } else if (kind === 'reception') {
     const sofa = new THREE.Mesh(G.sofa, MAT.sofa); sofa.position.set(-46.5, y + STAGE.h, HC.z); sofa.rotation.y = PI / 2; g.add(sofa);
     let n = 0;
     for (let r = 0; r < 20; r++) for (const base of [HC.z - 2 - 16.2, HC.z + 2]) for (let i = 0; i < 6; i++) {
-      const x = -36 + r * 3, z = base + 1.35 + i * 2.7; sk.add(x, y, z, PI / 2); lt.add(x - 1.15, y, z); n++;
+      const x = -36 + r * 3, z = base + 1.35 + i * 2.7; sk.add(x, y, z, PI / 2); lt.add(x - 1.15, y, z); seatSofa(pk, x, y, z, PI / 2); n++;
     }
-    for (let i = 0; i < 2; i++) buffetLine(bk, dk, 26, 37, HC.z - 12 + i * 24);
+    for (let i = 0; i < 2; i++) buffetLine(bk, dk, 26, 37, HC.z - 12 + i * 24, y);
     people(pk, Array.from({length: 40}, () => [rr(-38, 24), y, HC.z + rr(-1.6, 1.6)]));
     text = `1,800 guests · ${n * 3} lounge seats + standing`;
   }
@@ -976,25 +1014,25 @@ function buildLawnLayout(kind) {
   if (kind === 'theatre') {
     const zs = []; let z = LC.z - (28 * .56 + 2) / 2;
     for (let b = 0; b < 2; b++) { for (let i = 0; i < 14; i++) zs.push(z + .56 * (i + .5)); z += 14 * .56 + 2; }
-    for (let r = 0; r < 25; r++) zs.forEach(zz => ck.add(-26 + r, .1, zz, PI / 2));
+    for (let r = 0; r < 25; r++) zs.forEach(zz => { ck.add(-26 + r, .1, zz, PI / 2); seatChair(pk, -26 + r, .1, zz, PI / 2); });
     text = '700 seats · theatre style';
   } else if (kind === 'round') {
-    for (let c = 0; c < 8; c++) for (let r = 0; r < 5; r++) roundTables(tk, ck, -23.5 + c * 5.5, LC.z + (r - 2) * 7);
-    buffetLine(bk, dk, -20, 16, LAWN.z0 + 2.2);
+    for (let c = 0; c < 8; c++) for (let r = 0; r < 5; r++) roundTables(tk, ck, pk, -23.5 + c * 5.5, LC.z + (r - 2) * 7, .1);
+    buffetLine(bk, dk, -20, 16, LAWN.z0 + 2.2, .1);
     people(pk, Array.from({length: 12}, () => [rr(-20, 16), .1, LAWN.z0 + 3.4]));
     text = '400 seats · 40 tables of 10';
   } else if (kind === 'reception') {
     for (let c = 0; c < 10; c++) for (let r = 0; r < 7; r++) ct.add(-24 + c * 4.3 + rr(-.6, .6), .1, LC.z - 13 + r * 4.4 + rr(-.6, .6));
-    for (let i = 0; i < 12; i++) { const x = -22 + i * 3.4; sk.add(x, .1, LAWN.z1 - 1.6, 0); }
-    buffetLine(bk, dk, -20, 16, LAWN.z0 + 2.2);
+    for (let i = 0; i < 12; i++) { const x = -22 + i * 3.4; sk.add(x, .1, LAWN.z1 - 1.6, 0); seatSofa(pk, x, .1, LAWN.z1 - 1.6, 0); }
+    buffetLine(bk, dk, -20, 16, LAWN.z0 + 2.2, .1);
     people(pk, Array.from({length: 70}, () => [rr(-26, 19), .1, rr(LC.z - 15, LC.z + 16)]));
     text = '800 guests · cocktail and buffet';
   } else if (kind === 'lounge') {
     for (let i = 0; i < 12; i++) {
       const cx = -26 + (i % 4) * 13, cz = LC.z - 12 + Math.floor(i / 4) * 12;
-      sk.add(cx, .1, cz - 1.3, PI); sk.add(cx, .1, cz + 1.3, 0); lt.add(cx, .1, cz); um.add(cx + 2.4, .1, cz);
+      sk.add(cx, .1, cz - 1.3, PI); sk.add(cx, .1, cz + 1.3, 0); seatSofa(pk, cx, .1, cz - 1.3, PI, .5); seatSofa(pk, cx, .1, cz + 1.3, 0, .5); lt.add(cx, .1, cz); um.add(cx + 2.4, .1, cz);
     }
-    buffetLine(bk, dk, -12, 4, LAWN.z0 + 2.2);
+    buffetLine(bk, dk, -12, 4, LAWN.z0 + 2.2, .1);
     people(pk, Array.from({length: 22}, () => [rr(-28, 16), .1, rr(LC.z - 14, LC.z + 14)]));
     text = 'Coffee lounge · 72 lounge seats';
   }
@@ -1288,6 +1326,8 @@ function buildUI() {
   setRoof(store.get('roof', true));
   $('#tDims').addEventListener('change', e => { dimGroup.visible = e.target.checked; store.set('dims', e.target.checked); });
   $('#tLabels').addEventListener('change', e => store.set('labels', e.target.checked));
+  $('#tPeople').checked = showPeople;
+  $('#tPeople').addEventListener('change', e => { showPeople = e.target.checked; store.set('people', showPeople); scene.traverse(o => { if (o.userData.people) o.visible = showPeople; }); });
   $('#tLabels').checked = store.get('labels', false); $('#tDims').checked = store.get('dims', false); dimGroup.visible = $('#tDims').checked;
   const led = $('#ledText'); led.value = store.get('led', led.value);
   led.addEventListener('input', () => { drawLED(led.value); store.set('led', led.value); });
