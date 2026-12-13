@@ -104,22 +104,126 @@ function addMacro(m, scale, lo, hi) {
   m.customProgramCacheKey = () => `macro${scale}${lo}${hi}`;
   return m;
 }
-function boxUV(geo, w, h, d, tu, tv = tu) {
-  const uv = geo.attributes.uv, S = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
-  for (let f = 0; f < 6; f++) for (let k = 0; k < 4; k++) { const i = f * 4 + k; uv.setXY(i, uv.getX(i) * S[f][0] / tu, uv.getY(i) * S[f][1] / tv); }
-  return geo;
+/* extra realism inside the standard shader, driven by world position: tone variation, de-tiling, panel joints, wall grime, floor tiles, mown stripes, glass fresnel */
+function enhance(m, f) {
+  m.onBeforeCompile = sh => {
+    const C = THREE.ShaderChunk, n = v => Number(v).toFixed(4);
+    const sw = (chunk, a, b) => { if (!chunk.includes(a)) console.warn('shader chunk differs from the expected version:', a); return chunk.split(a).join(b); };
+    sh.uniforms.macroMap = {value: TX.macro};
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWP;\nvarying vec3 vWN;').replace('#include <project_vertex>', `#include <project_vertex>
+  vec4 fxP = vec4( transformed, 1.0 ); vec3 fxNv = objectNormal;
+  #ifdef USE_INSTANCING
+    fxP = instanceMatrix * fxP; fxNv = mat3( instanceMatrix ) * fxNv;
+  #endif
+  vWP = ( modelMatrix * fxP ).xyz; vWN = mat3( modelMatrix ) * fxNv;`);
+    let pre = 'vec3 fxN = normalize( vWN ); vec2 fxC = vWP.xz + vWP.y * vec2( .37, .61 ); float fxAlong = abs( fxN.x ) > .5 ? vWP.z : vWP.x; float fxWall = step( abs( fxN.y ), .5 );\n';
+    let map = C.map_fragment, nrm = C.normal_fragment_maps, rgh = C.roughnessmap_fragment, ao = C.aomap_fragment, post = '', postR = '';
+    if (f.sat != null) map = sw(map, 'diffuseColor *= sampledDiffuseColor;', `sampledDiffuseColor.rgb = mix( vec3( dot( sampledDiffuseColor.rgb, vec3( .2126, .7152, .0722 ) ) ), sampledDiffuseColor.rgb, ${n(f.sat)} ); diffuseColor *= sampledDiffuseColor;`);
+    if (f.detile) {
+      pre += `fxMix = smoothstep( .4, .6, texture2D( macroMap, fxC / ${n(f.detile)} + .23 ).r );\n`;
+      map = sw(map, 'texture2D( map, vMapUv )', 'fxTex( map, vMapUv )'); nrm = sw(nrm, 'texture2D( normalMap, vNormalMapUv )', 'fxTex( normalMap, vNormalMapUv )');
+      rgh = sw(rgh, 'texture2D( roughnessMap, vRoughnessMapUv )', 'fxTex( roughnessMap, vRoughnessMapUv )'); ao = sw(ao, 'texture2D( aoMap, vAoMapUv )', 'fxTex( aoMap, vAoMapUv )');
+    }
+    if (f.tiles) {
+      const t = f.tiles, gw = n(t.gap);
+      pre += `vec2 tP = ${t.wall ? 'vec2( fxAlong, vWP.y )' : 'vWP.xz'}; vec2 tS = vec2( ${n(t.x)}, ${n(t.y)} ); vec2 tq = tP / tS; vec2 tf = fract( tq ); float th = fxHash( floor( tq ) );
+  vec2 te = min( tf, 1. - tf ) * tS; float taa = fwidth( tP.x ) + fwidth( tP.y );
+  float tg = ( 1. - smoothstep( ${gw}, ${gw} + taa, min( te.x, te.y ) ) ) * ( 2. * ${gw} / ( 2. * ${gw} + taa ) );\n`;
+      if (t.tex) {
+        pre += `vec2 tuv = tf - .5; ${t.x === t.y ? 'if ( th > .5 ) tuv = vec2( -tuv.y, tuv.x ); ' : ''}if ( fract( th * 7.31 ) > .5 ) tuv = -tuv;
+  tuv = ( tuv + .5 ) * tS / ${n(t.tex)} + vec2( th * 3.7, fract( th * 13.7 ) * 2.9 ); vec2 tdx = dFdx( tP ) / ${n(t.tex)}, tdy = dFdy( tP ) / ${n(t.tex)};\n`;
+        map = sw(map, 'texture2D( map, vMapUv )', 'textureGrad( map, tuv, tdx, tdy )');
+      }
+      post += `diffuseColor.rgb *= ( 1. + ( th - .5 ) * ${n(t.vary)} ) * ( 1. - ${n(t.dark)} * tg );\n`;
+      postR += `roughnessFactor = mix( roughnessFactor, ${n(t.rough)}, tg );\n`;
+    }
+    if (f.macro) { const [sc, lo, hi] = f.macro; post += `diffuseColor.rgb *= mix( ${n(lo)}, ${n(hi)}, texture2D( macroMap, fxC / ${n(sc)} ).r * .65 + texture2D( macroMap, fxC / ${n(sc * .23)} + .37 ).r * .35 );\n`; }
+    if (f.joints) { const [jx, jy] = f.joints; post += `{ vec2 jd = ( .5 - abs( fract( vec2( fxAlong / ${n(jx)}, vWP.y / ${n(jy)} ) ) - .5 ) ) * vec2( ${n(jx)}, ${n(jy)} ); float jaa = fwidth( fxAlong ) + fwidth( vWP.y );
+  diffuseColor.rgb *= 1. - .45 * ( 1. - smoothstep( .009, .009 + jaa, min( jd.x, jd.y ) ) ) * ( .018 / ( .018 + jaa ) ) * fxWall; }\n`; }
+    if (f.grime) { const [gh, gk, y0] = f.grime; post += `{ float gn = texture2D( macroMap, vec2( fxAlong, vWP.y ) / 6.3 ).r;
+  diffuseColor.rgb *= 1. - ${n(gk)} * smoothstep( ${n(gh)}, 0., vWP.y - ${n(y0)} ) * ( .45 + 1.1 * gn ) * fxWall;
+  diffuseColor.rgb *= 1. - .06 * smoothstep( .5, .85, texture2D( macroMap, vec2( fxAlong * .13, vWP.y * .019 ) + .5 ).r ) * fxWall; }\n`; }
+    if (f.stripes) { const [w, k] = f.stripes; post += `diffuseColor.rgb *= 1. + ${n(k)} * ( smoothstep( .46, .54, abs( fract( vWP.x / ${n(w * 2)} ) - .5 ) * 2. ) - .5 );\n`; }
+    if (f.glaze) post += `diffuseColor.a = mix( ${n(f.glaze[0])}, ${n(f.glaze[1])}, pow( 1. - abs( dot( normalize( vViewPosition ), normalize( vNormal ) ) ), 3. ) );\n`;
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D macroMap;\nvarying vec3 vWP;\nvarying vec3 vWN;\nfloat fxMix = 0.;\nfloat fxHash( vec2 p ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 ); }\nvec4 fxTex( sampler2D t, vec2 uv ) { return mix( texture2D( t, uv ), texture2D( t, uv * .41 + vec2( .37, .11 ) ), fxMix ); }\n')
+      .replace('#include <map_fragment>', pre + map + '\n' + post).replace('#include <roughnessmap_fragment>', rgh + '\n' + postR)
+      .replace('#include <normal_fragment_maps>', nrm).replace('#include <aomap_fragment>', ao);
+  };
+  m.customProgramCacheKey = () => 'fx' + JSON.stringify(f);
+  return m;
 }
+/* box-projected UVs from the vertex positions: metres in world space for photo materials (so neighbouring pieces line up), or tiles from the piece's own corner for drawn textures */
+function projectUV(geo, t) {
+  const p = geo.attributes.position, nr = geo.attributes.normal, uv = geo.attributes.uv;
+  for (let i = 0; i < p.count; i++) {
+    const ax = Math.abs(nr.getX(i)), ay = Math.abs(nr.getY(i)), az = Math.abs(nr.getZ(i));
+    const s = ay >= ax && ay >= az ? 1 : ax >= az ? 0 : 2;   // 0: faces along x, 1: top/bottom, 2: faces along z
+    let u = s === 0 ? p.getZ(i) : p.getX(i), v = s === 1 ? p.getZ(i) : p.getY(i);
+    if (t) { u = (u - (s === 0 ? t.z0 : t.x0)) / t.tu; v = (v - (s === 1 ? t.z0 : t.y0)) / t.tv; }
+    uv.setXY(i, u, v);
+  }
+}
+/* static pieces of the site are collected per material and merged into one mesh each: hundreds of boxes cost a handful of draw calls */
+const batches = new Map();
+function addStatic(geo, material, parent, cast) {
+  if (geo.index) geo = geo.toNonIndexed();
+  if (parent !== world && parent !== roofGroup) { const m = new THREE.Mesh(geo, material); m.castShadow = cast; m.receiveShadow = true; parent.add(m); return m; }
+  const key = parent.id + '/' + material.id + '/' + cast;
+  let b = batches.get(key); if (!b) batches.set(key, b = {parent, material, cast, geos: []});
+  b.geos.push(geo); return null;
+}
+function flushStatic() {
+  for (const b of batches.values()) {
+    const m = new THREE.Mesh(b.geos.length > 1 ? mergeGeometries(b.geos) : b.geos[0], b.material);
+    m.castShadow = b.cast; m.receiveShadow = true; b.parent.add(m);
+    if (b.geos.length > 1) b.geos.forEach(g => g.dispose());
+  }
+  batches.clear();
+}
+/* a box between two corners. Edges get a small bevel, as built edges do, unless the piece is thin or the material asks for sharp edges */
 function slab(x0, x1, y0, y1, z0, z1, material, parent = world, o = {}) {
-  const w = x1 - x0, h = y1 - y0, d = z1 - z0, geo = new THREE.BoxGeometry(w, h, d);
-  if (o.tile) boxUV(geo, w, h, d, o.tile[0], o.tile[1] ?? o.tile[0]);
-  const m = new THREE.Mesh(geo, material);
-  m.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
-  m.castShadow = o.shadow !== false; m.receiveShadow = true; parent.add(m); return m;
+  const w = x1 - x0, h = y1 - y0, d = z1 - z0, thin = Math.min(w, h, d);
+  const r = o.r ?? (thin >= .12 && !material.userData.sharp ? Math.min(.025, thin * .15) : 0);
+  const geo = r > 0 ? new RoundedBoxGeometry(w, h, d, 1, r) : new THREE.BoxGeometry(w, h, d).toNonIndexed();
+  geo.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+  projectUV(geo, o.tile && !material.userData.world ? {x0, y0, z0, tu: o.tile[0], tv: o.tile[1] ?? o.tile[0]} : null);
+  return addStatic(geo, material, parent, o.shadow !== false);
 }
 function ground(x0, x1, z0, z1, y, material, tile, parent = world) {
-  const w = x1 - x0, d = z1 - z0, geo = new THREE.PlaneGeometry(w, d); geo.rotateX(-PI / 2);
-  if (tile) { const uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * w / tile, uv.getY(i) * d / tile); }
-  const m = new THREE.Mesh(geo, material); m.position.set((x0 + x1) / 2, y, (z0 + z1) / 2); m.receiveShadow = true; parent.add(m); return m;
+  const geo = new THREE.PlaneGeometry(x1 - x0, z1 - z0).toNonIndexed(); geo.rotateX(-PI / 2); geo.translate((x0 + x1) / 2, y, (z0 + z1) / 2);
+  const p = geo.attributes.position, uv = geo.attributes.uv, wt = tile && !material.userData.world;
+  for (let i = 0; i < p.count; i++) uv.setXY(i, wt ? (p.getX(i) - x0) / tile : p.getX(i), wt ? (p.getZ(i) - z0) / tile : p.getZ(i));
+  return addStatic(geo, material, parent, false);
+}
+/* a painted road line, a few millimetres proud of the surface, with the worn edges of real road paint */
+function paintLine(x0, x1, z0, z1, y) {
+  const geo = new THREE.PlaneGeometry(x1 - x0, z1 - z0).toNonIndexed(); geo.rotateX(-PI / 2); geo.translate((x0 + x1) / 2, y, (z0 + z1) / 2);
+  const p = geo.attributes.position, uv = geo.attributes.uv, long = (z1 - z0) > (x1 - x0);
+  for (let i = 0; i < p.count; i++) { const a = p.getX(i) - x0, b = p.getZ(i) - z0; uv.setXY(i, long ? a / (x1 - x0) : b / (z1 - z0), (long ? b : a) / 1.7); }
+  addStatic(geo, MAT.line, world, false);
+}
+/* a wall with rectangular openings. axis 'x': runs along x from a0 to a1, b0..b1 is its thickness in z; axis 'z': the other way round. holes: {c, w, y0, y1} */
+function wallHoles(axis, a0, a1, y0, y1, b0, b1, material, parent, holes, o = {}) {
+  const S = axis === 'x' ? (p, q, u, v) => slab(p, q, u, v, b0, b1, material, parent, o) : (p, q, u, v) => slab(b0, b1, u, v, p, q, material, parent, o);
+  let a = a0;
+  for (const h of [...holes].sort((m, k) => m.c - k.c)) {
+    const l = h.c - h.w / 2, r = h.c + h.w / 2;
+    if (l > a) S(a, l, y0, y1);
+    if (h.y0 > y0) S(l, r, y0, h.y0);
+    if (h.y1 < y1) S(l, r, h.y1, y1);
+    a = r;
+  }
+  if (a1 > a) S(a, a1, y0, y1);
+}
+/* a framed, glazed opening: c = centre along the wall, d = where the frame sits in the wall's thickness */
+function glazing(axis, c, w, y0, y1, d, {mullions = 1, transom = 0, frame = MAT.frame, glass = MAT.glazing, parent = world} = {}) {
+  const f = .07, t = .06;
+  const S = (p, q, u, v, half, mat, o = {r: .006}) => axis === 'x' ? slab(p, q, u, v, d - half, d + half, mat, parent, o) : slab(d - half, d + half, u, v, p, q, mat, parent, o);
+  const l = c - w / 2, r = c + w / 2;
+  S(l, l + f, y0, y1, t, frame); S(r - f, r, y0, y1, t, frame); S(l + f, r - f, y1 - f, y1, t, frame); S(l + f, r - f, y0, y0 + f, t, frame);
+  for (let i = 1; i <= mullions; i++) { const x = l + (r - l) * i / (mullions + 1); S(x - f / 2, x + f / 2, y0 + f, y1 - f, t, frame); }
+  if (transom) S(l + f, r - f, transom - f / 2, transom + f / 2, t, frame);
+  S(l + f, r - f, y0 + f, y1 - f, .006, glass, {r: 0, shadow: false});
 }
 const T = (g, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => { if (rx) g.rotateX(rx); if (ry) g.rotateY(ry); if (rz) g.rotateZ(rz); g.translate(x, y, z); return g; };
 function merge(parts, groups = false) {
@@ -154,7 +258,33 @@ function kit(parts, {shadow = true} = {}) {
 function clearGroup(g) { const shared = new Set(Object.values(G)); while (g.children.length) { const c = g.children.pop(); c.traverse(o => { if (o.isInstancedMesh) o.dispose(); else if (o.geometry && !shared.has(o.geometry)) o.geometry.dispose(); }); } }
 
 /* ---------- textures ---------- */
-const TX = {};
+const TX = {}, PT = {};
+const PHOTO = ['plaster_c', 'plaster_n', 'plaster_a', 'asphalt_c', 'asphalt_n', 'asphalt_a', 'setts_c', 'setts_n', 'setts_a', 'concrete_c', 'concrete_n', 'concrete_a',
+  'oak_c', 'oak_n', 'oak_a', 'walnut_c', 'walnut_n', 'walnut_a', 'carpet_n', 'carpet_a', 'weave_n', 'marble_c', 'marbledark_c', 'lawn_c', 'lawn_n', 'field_c', 'field_n'];
+function loadPhotos() {
+  const L = new THREE.TextureLoader(), dir = mobile ? 'tex/512/' : 'tex/1k/';
+  const small = ['field_n', 'lawn_n', 'weave_n', 'carpet_n', 'carpet_a'];   // fine repeats: 512 px is enough everywhere
+  return Promise.all(PHOTO.map(k => new Promise(res => L.load((small.includes(k) ? 'tex/512/' : dir) + k + '.webp', t => {
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = ANISO; if (k.endsWith('_c')) t.colorSpace = THREE.SRGBColorSpace; PT[k] = t; res();
+  }, undefined, () => { PT[k] = null; res(); }))));
+}
+/* a photo map repeating every `size` metres (UVs are metres); clone when a piece needs its own repeat */
+const AVG = {plaster: [158, 141, 120], concrete: [121, 105, 84], asphalt: [68, 71, 70], setts: [125, 119, 108], oak: [112, 93, 73], walnut: [62, 25, 10], field: [96, 109, 48], lawn: [68, 92, 40], marbledark: [25, 25, 25], marble: [224, 221, 215]};
+/* material colour that turns the photo's average into the wanted colour (sat = how much of the photo's own colour is kept) */
+function toColour(name, hex, sat = 1) {
+  const lin = v => { v /= 255; return v <= .04045 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); };
+  const a = AVG[name], l = .2126 * a[0] + .7152 * a[1] + .0722 * a[2], src = a.map(v => l + (v - l) * sat), t = new THREE.Color(hex);
+  return new THREE.Color().setRGB(t.r / lin(src[0]), t.g / lin(src[1]), t.b / lin(src[2]));
+}
+function pt(k, size, clone) { let t = PT[k]; if (!t) return null; if (clone) { t = t.clone(); t.needsUpdate = true; } t.repeat.set(1 / size[0], 1 / (size[1] ?? size[0])); return t; }
+function photoMat(name, size, o = {}, fx = null) {
+  const c = pt(name + '_c', size, o.cloneMaps), nm = pt(name + '_n', size, o.cloneMaps), a = pt(name + '_a', size, o.cloneMaps);
+  const m = M({map: c, normalMap: nm, roughnessMap: a, aoMap: a, aoMapIntensity: .8, roughness: 1, ...o.mat});
+  if (o.to) { m.color.copy(toColour(name, o.to, fx && fx.sat != null ? fx.sat : 1)); }
+  if (nm) m.normalScale.set(o.normal ?? 1, -(o.normal ?? 1));
+  m.userData.world = true;
+  return fx ? enhance(m, fx) : m;
+}
 function makeTextures() {
   TX.carpet = canvasTex(1024, 1024, (g, w, h) => {
     g.fillStyle = '#c9b59b'; g.fillRect(0, 0, w, h);
@@ -169,11 +299,6 @@ function makeTextures() {
         }
       }
     }
-  });
-  TX.facade = canvasTex(512, 512, (g, w, h) => {
-    g.fillStyle = '#d2b998'; g.fillRect(0, 0, w, h);
-    speckle(g, w, h, 9000, ['rgba(110,85,55,.07)', 'rgba(255,245,225,.08)']);
-    g.strokeStyle = 'rgba(95,72,48,.45)'; g.lineWidth = 3; g.strokeRect(0, 0, w, h);
   });
   TX.panel = canvasTex(512, 512, (g, w, h) => {
     const gr = g.createLinearGradient(0, h, 0, 0); gr.addColorStop(0, '#e6c29a'); gr.addColorStop(.45, '#cda57f'); gr.addColorStop(1, '#a98463');
@@ -195,37 +320,6 @@ function makeTextures() {
       if (R() < .18) { g.fillStyle = 'rgba(255,214,150,.9)'; g.fillRect(x + cw - 3, 0, 2, h); }
       x += cw;
     }
-  });
-  const marble = (base, vein, alpha) => canvasTex(1024, 1024, (g, w, h) => {
-    g.fillStyle = base; g.fillRect(0, 0, w, h);
-    speckle(g, w, h, 6000, [vein.replace('A', '.04')]);
-    for (let i = 0; i < 16; i++) {
-      g.strokeStyle = vein.replace('A', String(alpha * (.4 + R() * .6))); g.lineWidth = .6 + R() * 2.4; g.beginPath();
-      let x = R() * w, y = R() * h; g.moveTo(x, y);
-      for (let k = 0; k < 9; k++) { x += (R() - .3) * 170; y += (R() - .5) * 130; g.lineTo(x, y); }
-      g.stroke();
-    }
-    g.strokeStyle = 'rgba(0,0,0,.12)'; g.lineWidth = 2; g.strokeRect(0, 0, w, h); g.beginPath(); g.moveTo(w / 2, 0); g.lineTo(w / 2, h); g.moveTo(0, h / 2); g.lineTo(w, h / 2); g.stroke();
-  });
-  TX.marble = marble('#f1ede6', 'rgba(120,108,96,A)', .5);
-  TX.marbleDark = marble('#141110', 'rgba(205,155,80,A)', .8);
-  TX.grass = canvasTex(512, 512, (g, w, h) => { g.fillStyle = '#4d6f36'; g.fillRect(0, 0, w, h); speckle(g, w, h, 45000, ['rgba(35,75,20,.25)', 'rgba(150,190,90,.2)', 'rgba(90,120,40,.25)']); });
-  TX.lawn = canvasTex(512, 512, (g, w, h) => {
-    g.fillStyle = '#5e8c3f'; g.fillRect(0, 0, w, h);
-    for (let x = 0; x < w; x += 128) { g.fillStyle = 'rgba(255,255,200,.07)'; g.fillRect(x, 0, 64, h); }
-    speckle(g, w, h, 40000, ['rgba(50,95,25,.22)', 'rgba(180,215,110,.18)']);
-  });
-  TX.cobble = canvasTex(512, 512, (g, w, h) => {
-    g.fillStyle = '#8c857a'; g.fillRect(0, 0, w, h);
-    for (let y = 0; y < h; y += 16) for (let x = (y / 16 % 2) * 8; x < w; x += 16) { const v = 158 + R() * 38 | 0; g.fillStyle = `rgb(${v},${v - 6},${v - 14})`; g.beginPath(); g.roundRect(x + 1, y + 1, 14, 14, 4); g.fill(); }
-  });
-  TX.asphalt = canvasTex(512, 512, (g, w, h) => { g.fillStyle = '#45474a'; g.fillRect(0, 0, w, h); speckle(g, w, h, 30000, ['rgba(0,0,0,.18)', 'rgba(255,255,255,.08)']); });
-  TX.pavers = canvasTex(256, 256, (g, w, h) => { g.fillStyle = '#b8ab98'; g.fillRect(0, 0, w, h); g.strokeStyle = 'rgba(80,65,50,.35)'; g.lineWidth = 2; for (let i = 0; i <= 4; i++) { g.beginPath(); g.moveTo(i * 64, 0); g.lineTo(i * 64, h); g.moveTo(0, i * 64); g.lineTo(w, i * 64); g.stroke(); } });
-  TX.wood = canvasTex(512, 512, (g, w, h) => {
-    g.fillStyle = '#c69f74'; g.fillRect(0, 0, w, h);
-    for (let i = 0; i < 260; i++) { g.strokeStyle = `rgba(110,72,40,${.05 + R() * .12})`; g.lineWidth = 1 + R() * 2; const x = R() * w; g.beginPath(); g.moveTo(x, 0); g.bezierCurveTo(x + rr(-8, 8), h * .3, x + rr(-8, 8), h * .7, x, h); g.stroke(); }
-    g.strokeStyle = 'rgba(90,60,35,.5)'; g.lineWidth = 3;
-    for (let k = 0; k < 6; k++) { g.beginPath(); g.moveTo(w * .1, h * (.55 + k * .07)); g.lineTo(w * .5, h * (.45 + k * .07)); g.lineTo(w * .9, h * (.55 + k * .07)); g.stroke(); }
   });
   TX.louver = canvasTex(256, 64, (g, w, h) => { g.fillStyle = '#e8dfd2'; g.fillRect(0, 0, w, h); g.fillStyle = '#3b3633'; for (let x = 0; x < w; x += 16) g.fillRect(x, 0, 6, h); g.fillRect(0, 28, w, 8); });
   TX.macro = canvasTex(256, 256, (g, w, h) => {
@@ -254,9 +348,14 @@ function makeTextures() {
     }
     g.strokeStyle = mask ? '#fff' : '#d6d0a6'; g.lineWidth = 4; g.beginPath(); g.moveTo(3, h / 2); g.lineTo(w - 12, h / 2); g.stroke();
   });
+  TX.paint = canvasTex(64, 256, (g, w, h) => {
+    g.fillStyle = '#e9e7e1'; g.fillRect(0, 0, w, h);
+    speckle(g, w, h, 2600, ['rgba(60,60,60,.35)', 'rgba(90,88,84,.25)', 'rgba(255,255,255,.5)']);
+    for (let i = 0; i < 40; i++) { g.fillStyle = 'rgba(70,70,72,.55)'; g.beginPath(); g.ellipse(R() * w, R() * h, 1 + R() * 4, 1 + R() * 9, 0, 0, 7); g.fill(); }
+    g.fillStyle = 'rgba(60,60,60,.5)'; for (let y = 0; y < h; y++) { g.fillRect(0, y, R() * 4, 1); g.fillRect(w - R() * 4, y, 4, 1); }
+  });
   TX.pool = canvasTex(128, 128, (g, w, h) => { const gr = g.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2); gr.addColorStop(0, '#fff'); gr.addColorStop(.55, '#444'); gr.addColorStop(1, '#000'); g.fillStyle = gr; g.fillRect(0, 0, w, h); });
-  TX.nCobble = normalFrom(TX.cobble, 2.6); TX.nAsphalt = normalFrom(TX.asphalt, 1.3); TX.nFacade = normalFrom(TX.facade, 1.1); TX.nFluted = normalFrom(TX.fluted, 3);
-  TX.nPavers = normalFrom(TX.pavers, 2.2); TX.nGrass = normalFrom(TX.grass, 1.1); TX.nHedge = normalFrom(TX.hedge, 2.6); TX.nCarpet = normalFrom(TX.carpet, .9); TX.nWood = normalFrom(TX.wood, .9);
+  TX.nFluted = normalFrom(TX.fluted, 3); TX.nHedge = normalFrom(TX.hedge, 2.6);
 }
 
 /* ---------- materials ---------- */
@@ -266,20 +365,23 @@ function glow(color, day, night, extra = {}) { const m = M({color: 0x111111, emi
 let MAT;
 function makeMaterials() {
   MAT = {
-    grass: addMacro(M({map: TX.grass, normalMap: TX.nGrass, roughness: 1}), 90, .68, 1.18),
-    lawn: addMacro(M({map: TX.lawn, roughness: 1}), 38, .84, 1.1),
+    grass: photoMat('field', [2.4], {normal: .7, to: '#5f7d3c'}, {detile: 9, sat: .9, macro: [90, .72, 1.14]}),
+    lawn: photoMat('lawn', [1.6], {normal: .8, to: '#5e8d36'}, {detile: 6, stripes: [4, .09], macro: [38, .88, 1.07]}),
     soil: M({color: 0x4a3a28, roughness: 1}),
-    asphalt: addMacro(M({map: TX.asphalt, normalMap: TX.nAsphalt, roughness: .9}), 40, .82, 1.12),
-    cobble: addMacro(M({map: TX.cobble, normalMap: TX.nCobble, roughness: .85}), 30, .86, 1.08),
-    pavers: M({map: TX.pavers, normalMap: TX.nPavers, roughness: .9}),
-    facade: M({map: TX.facade, normalMap: TX.nFacade, roughness: .88}),
-    facadeLight: M({color: 0xe7ddcf, roughness: .85}),
-    roof: M({color: 0xe8e5df, roughness: .92}),
+    asphalt: photoMat('asphalt', [2.1], {normal: .9, to: '#5a5c5d'}, {detile: 11, sat: .3, macro: [40, .84, 1.1]}),
+    cobble: photoMat('setts', [1.6], {normal: 1, to: '#a9a49c'}, {detile: 8, sat: .35, macro: [30, .9, 1.06]}),
+    pavers: photoMat('concrete', [1.6], {normal: .6, to: '#b4ada1'}, {sat: .3, tiles: {x: .6, y: .6, gap: .004, vary: .1, dark: .5, rough: 1}, macro: [20, .9, 1.06]}),
+    facade: photoMat('plaster', [3], {normal: .9, to: '#c8b59a'}, {detile: 7, sat: .45, joints: [3.05, 3.7], grime: [1.1, .16, 0], macro: [26, .94, 1.05]}),
+    facadeLight: photoMat('plaster', [3], {normal: .9, to: '#e4dbcc'}, {detile: 7, sat: .4, grime: [.9, .14, 0], macro: [26, .94, 1.05]}),
+    roof: photoMat('concrete', [1.6], {normal: .5, to: '#d6d3cd'}, {detile: 9, sat: 0, macro: [30, .9, 1.04]}),
     trim: M({color: 0x2f2620, roughness: .55, metalness: .2}),
-    stone: M({color: 0x2c2b2b, roughness: .35, metalness: .1}),
-    glass: M({color: 0x182128, roughness: .06, metalness: .7}),
+    coping: photoMat('concrete', [1.6], {normal: .6, cloneMaps: true, to: '#bdb8ae'}, {sat: .2, macro: [14, .9, 1.05]}),
+    frame: M({color: 0x3a312b, roughness: .38, metalness: .8}),
+    glazing: enhance(Object.assign(M({color: 0x9fb3ba, roughness: .03, metalness: 0, transparent: true, opacity: .3, depthWrite: false, envMapIntensity: 2.2}), {userData: {sharp: true}}), {glaze: [.16, .85]}),
+    stone: enhance(Object.assign(M({map: pt('marbledark_c', [1.5]), color: toColour('marbledark', '#2b2a28'), roughness: .38}), {userData: {world: true}}), {macro: [12, .9, 1.06]}),
+    glass: M({color: 0x20303a, roughness: .04, metalness: .3, envMapIntensity: 1.8}),
     clearGlass: M({color: 0xbfd8e0, roughness: .05, metalness: .1, transparent: true, opacity: .25}),
-    carpet: M({map: TX.carpet, normalMap: TX.nCarpet, roughness: .95}),
+    carpet: M({map: TX.carpet, normalMap: pt('carpet_n', [.1], true), normalScale: new THREE.Vector2(.6, -.6), roughnessMap: pt('carpet_a', [.1], true), roughness: 1}),
     panel: M({map: TX.panel, roughness: .8}),
     fluted: M({map: TX.fluted, normalMap: TX.nFluted, roughness: .65}),
     darkBand: M({color: 0x241b16, roughness: .6}),
@@ -287,20 +389,20 @@ function makeMaterials() {
     ceiling: M({color: 0x241c17, roughness: .8}),
     beam: M({color: 0x2e241d, roughness: .7}),
     slats: M({map: TX.slats, roughness: .6, emissiveMap: TX.slats, emissive: 0xffffff, emissiveIntensity: .12}),
-    marble: M({map: TX.marble, color: 0xe2ded6, roughness: .14, metalness: 0}),
+    marble: enhance(Object.assign(M({map: PT.marble_c, color: 0xf1eee8, roughness: .14}), {userData: {world: true}}), {tiles: {x: 1.2, y: 1.2, gap: .0015, vary: .05, dark: .3, rough: .35, tex: 2}}),
     hair: M({color: 0x1c1512, roughness: .6}),
-    marbleDark: M({map: TX.marbleDark, roughness: .18}),
-    wood: M({map: TX.wood, normalMap: TX.nWood, roughness: .65}),
-    woodDark: M({color: 0x5a3b26, roughness: .6}),
+    marbleDark: enhance(Object.assign(M({map: PT.marbledark_c, roughness: .16}), {userData: {world: true}}), {tiles: {x: 1.2, y: 2.4, gap: .0018, vary: .06, dark: .6, rough: .45, tex: 1.8, wall: true}}),
+    wood: photoMat('oak', [.6], {normal: .7, to: '#b58c62'}),
+    woodDark: photoMat('walnut', [1.5], {normal: .6, to: '#5c3c28'}, {sat: .7}),
     slat: M({color: 0xc9a77a, roughness: .7}),
     lobbyCeil: M({color: 0xece6dc, roughness: .9}),
     white: M({color: 0xf3efe8, roughness: .5}),
-    gold: M({color: 0xc9a25e, roughness: .3, metalness: .85}),
+    gold: M({color: 0xc29a5b, roughness: .28, metalness: 1}),
     black: M({color: 0x161412, roughness: .45}),
-    steel: M({color: 0x9aa0a6, roughness: .35, metalness: .8}),
-    cloth: M({color: 0xf6f0e4, roughness: .85}),
-    chairPad: M({color: 0xf2e9da, roughness: .8}),
-    sofa: M({color: 0xe9d6bc, roughness: .92}),
+    steel: M({color: 0xa4a9ae, roughness: .32, metalness: 1}),
+    cloth: M({color: 0xf6f0e4, roughness: .9, normalMap: pt('weave_n', [.25], true), normalScale: new THREE.Vector2(.4, -.4)}),
+    chairPad: M({color: 0xf2e9da, roughness: .85, normalMap: pt('weave_n', [.2], true), normalScale: new THREE.Vector2(.5, -.5)}),
+    sofa: M({color: 0xe9d6bc, roughness: .92, normalMap: pt('weave_n', [.25], true), normalScale: new THREE.Vector2(.6, -.6)}),
     leaf: M({color: 0x5d8c36, map: TX.frond, alphaTest: .4, roughness: .8, side: THREE.DoubleSide}),
     bark: M({color: 0x6e5a44, roughness: 1}),
     crownCore: M({color: 0x7d7d7d, roughness: .95}),
@@ -317,7 +419,7 @@ function makeMaterials() {
     carGlass: M({color: 0x10161b, roughness: .1, metalness: .6}),
     paint: new THREE.MeshPhysicalMaterial({color: 0xffffff, roughness: .32, metalness: .55, clearcoat: 1, clearcoatRoughness: .06}),
     person: M({color: 0xffffff, roughness: .8}),
-    line: M({color: 0xf4f4f0, roughness: .8}),
+    line: M({map: TX.paint, color: 0xf4f2ec, roughness: .6}),
     led: new THREE.MeshBasicMaterial({color: 0xffffff}),
     // lights
     gWarm: glow(0xffc98a, 1.2, 3.2),
@@ -332,6 +434,7 @@ function makeMaterials() {
     gTail: glow(0xff2414, .45, 3.5),
     gStreet: glow(0xffe6b8, .08, 6),
   };
+  for (const k of ['glazing', 'frame', 'line']) MAT[k].userData.sharp = true;
   MAT.carSet = [MAT.carGlass, MAT.tyre, MAT.rim, MAT.gHead, MAT.gTail, MAT.black];
 }
 /* leaf cards are lit as one rounded volume, whichever side faces the camera */
@@ -540,16 +643,17 @@ function buildGround() {
   ground(64.4, 66.2, -400, 400, .14, MAT.pavers, 2);                      // footpath
   ground(66.2, 88, -400, 400, .04, MAT.asphalt, 12);                       // road
   ground(88, 90, -400, 400, .14, MAT.pavers, 2);
-  ground(-55, 64.4, 34.5, 95, .05, addMacro(M({map: TX.lawn, color: 0xd8e6b8, roughness: 1}), 45, .78, 1.12), 10);  // parking field
+  ground(-55, 64.4, 34.5, 95, .05, photoMat('field', [2.4], {normal: .7, cloneMaps: true, to: '#78894f'}, {detile: 9, sat: .8, macro: [45, .76, 1.12]}));  // parking field
   ground(58, 66.2, 38, 50, .07, MAT.asphalt, 8);                             // parking access
   // road median + markings
-  slab(76.6, 77.6, 0, .25, -400, 400, MAT.facadeLight, world, {shadow: false});
-  const marks = kit([[new THREE.BoxGeometry(.15, .02, 3), MAT.line]], {shadow: false});
-  for (let z = -390; z < 390; z += 9) { marks.add(71.4, .05, z); marks.add(82.8, .05, z); }
-  marks.build(world);
+  slab(76.6, 77.6, 0, .25, -400, 400, MAT.coping, world, {shadow: false});
+  for (let z = -390; z < 390; z += 9) { paintLine(71.33, 71.47, z - 1.5, z + 1.5, .047); paintLine(82.73, 82.87, z - 1.5, z + 1.5, .047); }
+  // kerbs between road and footpaths, with drop kerbs at the gate
+  for (const [a, b] of [[-400, -37.5], [-16.5, 400]]) slab(66.05, 66.3, 0, .19, a, b, MAT.coping, world, {shadow: false});
+  slab(66.05, 66.3, 0, .06, -37.5, -16.5, MAT.coping, world, {shadow: false});
+  slab(87.95, 88.2, 0, .19, -400, 400, MAT.coping, world, {shadow: false});
   slab(76.85, 77.35, .25, .85, -400, 400, MAT.hedge, world, {shadow: false, tile: [2]});
-  slab(66.4, 66.55, .04, .07, -400, 400, MAT.line, world, {shadow: false});
-  slab(87.65, 87.8, .04, .07, -400, 400, MAT.line, world, {shadow: false});
+  paintLine(66.45, 66.6, -400, 400, .047); paintLine(87.65, 87.8, -400, 400, .047);
   // parking stall lines (herringbone pairs) in the field and forecourt
   const stall = kit([[new THREE.BoxGeometry(.12, .02, 5), MAT.line]], {shadow: false});
   for (let gx = -42; gx < 56; gx += 16) for (let gz = 42; gz < 92; gz += 14) for (let k = 0; k < 4; k++) { stall.add(gx + k * 2.6, .08, gz, .55); stall.add(gx + k * 2.6 + 4.2, .08, gz, -.55); }
@@ -562,7 +666,7 @@ function buildGround() {
 
 function buildWalls() {
   const H = 2.4, coping = MAT.trim;
-  const seg = (x0, x1, z0, z1) => { slab(x0, x1, 0, H, z0, z1, MAT.facade, world, {tile: [6, 2.4]}); slab(x0 - .05, x1 + .05, H, H + .12, z0 - .05, z1 + .05, coping); };
+  const seg = (x0, x1, z0, z1) => { slab(x0, x1, 0, H, z0, z1, MAT.facade, world, {tile: [6, 2.4]}); slab(x0 - .06, x1 + .06, H, H + .1, z0 - .06, z1 + .06, MAT.coping); };
   seg(-84.4, 64.4, -80.3, -80); seg(-84.7, -84.4, -80, 32.4); seg(-84.4, -55, 32.4, 32.7);
   seg(-55, 23, 32.4, 32.7); seg(30, 64.4, 32.4, 32.7);
   seg(64.4, 64.7, -80, -37); seg(64.4, 64.7, -17, 32.4);
@@ -597,7 +701,7 @@ function buildBallroomShell() {
   slab(40, 40.15, .2, .35, -73, -32.4, MAT.gFacade, world, {shadow: false});
   // roof
   slab(-52.3, 40.3, 11.6, 12, -73.7, -31.7, MAT.roof, roofGroup);
-  [[-52.3, 40.3, -73.7, -73.4], [-52.3, 40.3, -32, -31.7], [-52.3, -52, -73.4, -32], [40, 40.3, -73.4, -32]].forEach(([a, b, c, d]) => slab(a, b, 12, 12.6, c, d, MAT.facadeLight, roofGroup));
+  [[-52.3, 40.3, -73.7, -73.4], [-52.3, 40.3, -32, -31.7], [-52.3, -52, -73.4, -32], [40, 40.3, -73.4, -32]].forEach(([a, b, c, d]) => { slab(a, b, 12, 12.6, c, d, MAT.facadeLight, roofGroup); slab(a - .05, b + .05, 12.6, 12.68, c - .05, d + .05, MAT.coping, roofGroup); });
   const rl = sign(logoTex(null), 50, 0x9a5f3c); rl.rotation.x = -PI / 2; rl.position.set(HC.x - 4, 12.03, HC.z); roofGroup.add(rl);
   // floor
   slab(HALL.x0, HALL.x1, 0, FL, HALL.z0, HALL.z1, MAT.carpet, world, {tile: [6], shadow: false});
@@ -627,7 +731,8 @@ function buildBallroomInterior() {
   pil.build(world); pilLight.build(world); orn.build(world);
   // doors in the south wall (to the lobby)
   const door = kit([[new THREE.BoxGeometry(2.6, 3.3, .08), MAT.woodDark]]), handle = kit([[new THREE.BoxGeometry(.04, 1.1, .05), MAT.gold]], {shadow: false});
-  for (const i of [2, 5, 9, 12]) { const x = x0 + (i + .5) * BAY; door.add(x, FL + 1.65, z1 - .2); handle.add(x - .12, FL + 1.6, z1 - .25); handle.add(x + .12, FL + 1.6, z1 - .25); }
+  const arch = kit([[merge([T(new THREE.BoxGeometry(.14, 3.5, .12), -1.37, 1.75, 0), T(new THREE.BoxGeometry(.14, 3.5, .12), 1.37, 1.75, 0), T(new THREE.BoxGeometry(2.88, .16, .12), 0, 3.42, 0)]), MAT.woodDark]]);
+  for (const i of [2, 5, 9, 12]) { const x = x0 + (i + .5) * BAY; door.add(x, FL + 1.65, z1 - .2); arch.add(x, FL, z1 - .22); handle.add(x - .12, FL + 1.6, z1 - .25); handle.add(x + .12, FL + 1.6, z1 - .25); }
   // end walls: feature slats above fluted wood
   for (const [xe, s] of [[x0, 1], [x1, -1]]) {
     slab(Math.min(xe, xe + s * .15), Math.max(xe, xe + s * .15), FL, FL + 3.7, z0, z1, MAT.fluted, world, {tile: [1.6, 1]});
@@ -637,8 +742,8 @@ function buildBallroomInterior() {
     slab(Math.min(xe, xe + s * .6), Math.max(xe, xe + s * .6), FL + 3.5, FL + 3.7, z0, z1, MAT.darkBand);
     slab(Math.min(xe + s * .45, xe + s * .55), Math.max(xe + s * .45, xe + s * .55), FL + 3.44, FL + 3.5, z0, z1, MAT.gStrip, world, {shadow: false});
   }
-  for (const z of [-60, -45.4]) { door.add(x1 - .2, FL + 1.65, z, PI / 2); }
-  door.build(world); handle.build(world);
+  for (const z of [-60, -45.4]) { door.add(x1 - .2, FL + 1.65, z, PI / 2); arch.add(x1 - .22, FL, z, PI / 2); }
+  door.build(world); handle.build(world); arch.build(world);
   // live counters on the north wall
   for (const cx of [-20, 16]) {
     slab(cx - 6, cx + 6, FL, FL + 3.7, z0 + .15, z0 + .3, MAT.marbleDark, world, {tile: [3]});
@@ -674,14 +779,17 @@ function buildBallroomInterior() {
 
 function buildLobby() {
   const {x0, x1, z0, z1} = LOB, top = FL + 6;
-  slab(x0, x1, 0, FL, z0, z1, MAT.marble, world, {tile: [2.4], shadow: false});
+  slab(x0 + .05, x1, 0, FL, z0, z1 - .05, MAT.marble, world, {tile: [2.4], shadow: false, r: 0});
   if (!mobile) {
     const mirror = new Reflector(new THREE.PlaneGeometry(x1 - x0, z1 - z0), {textureWidth: 1024, textureHeight: 1024, color: 0xb0aca6, multisample: 4});
     mirror.rotation.x = -PI / 2; mirror.position.set((x0 + x1) / 2, FL + .004, (z0 + z1) / 2); world.add(mirror);
-    const glaze = ground(x0, x1, z0, z1, FL + .008, M({map: TX.marble, color: 0xe2ded6, transparent: true, opacity: .74, roughness: .2, depthWrite: false}), 2.4);
+    const mg = new THREE.Group(); world.add(mg);
+    const glaze = ground(x0, x1, z0, z1, FL + .008, enhance(Object.assign(M({map: PT.marble_c, color: 0xf1eee8, transparent: true, roughness: .16, depthWrite: false}), {userData: {world: true}}), {tiles: {x: 1.2, y: 1.2, gap: .0015, vary: .05, dark: .3, rough: .35, tex: 2}, glaze: [.88, .55]}), 0, mg);
     lobbyMirror.push(mirror, glaze); noAO.push(mirror, glaze); mirror.visible = glaze.visible = false;
   }
-  slab(x0, x1, 0, 7.4, z1 - .4, z1, MAT.facade, world, {tile: [9, 3.7]});            // south facade
+  const LW = [-38, -20, -2, 16].map(c => ({c, w: 4.2, y0: FL, y1: FL + 4.6}));
+  wallHoles('x', x0, x1, 0, 7.4, z1 - .4, z1, MAT.facade, world, LW);                 // south facade with openings to the lawn
+  for (const h of LW) { glazing('x', h.c, h.w, h.y0, h.y1, z1 - .22, {mullions: 2, transom: FL + 3.5}); slab(h.c - h.w / 2 - .06, h.c + h.w / 2 + .06, 0, FL, z1 - .05, z1 + .12, MAT.stone); }
   slab(x0, x0 + .4, 0, 7.4, z0, z1, MAT.facade, world, {tile: [9, 3.7]});           // west end
   slab(x0 - .3, x1, 7.0, 7.4, z0, z1 + .3, MAT.roof, roofGroup);
   slab(x0 - .3, x1, 7.4, 7.8, z1, z1 + .3, MAT.facadeLight, roofGroup);
@@ -691,13 +799,10 @@ function buildLobby() {
   for (let x = x0 + 1.5; x < x1; x += 2.2) fins.add(x, FL + 3, z0 + .15);
   fins.build(world);
   // south side: oak panels with chevron insets, tall windows to the lawn
-  slab(x0 + .4, x1, FL, top, z1 - .5, z1 - .4, MAT.wood, world, {tile: [3, 6]});
+  wallHoles('x', x0 + .4, x1, FL, top, z1 - .5, z1 - .4, MAT.wood, world, LW);
   const wfin = kit([[new THREE.BoxGeometry(.5, 6, .14), MAT.wood]]);
-  for (let x = x0 + 3; x < x1; x += 3) wfin.add(x, FL + 3, z1 - .57);
+  for (let x = x0 + 3; x < x1; x += 3) if (!LW.some(h => Math.abs(x - h.c) < h.w / 2 + .3)) wfin.add(x, FL + 3, z1 - .57);
   wfin.build(world);
-  const win = kit([[new THREE.BoxGeometry(4.2, 4.6, .06), MAT.gWindow]], {shadow: false});
-  for (const x of [-38, -20, -2, 16]) { win.add(x, FL + 2.3, z1 + .03); win.add(x, FL + 2.3, z1 - .53); }
-  win.build(world);
   // end wall + console
   slab(x0 + .4, x0 + .5, FL, top, z0, z1, MAT.marbleDark, world, {tile: [3, 6]});
   const ring = new THREE.Mesh(new THREE.TorusGeometry(.5, .05, 10, 40), MAT.gold); ring.position.set(x0 + 1.2, FL + .55, (z0 + z1) / 2); ring.rotation.y = PI / 2; world.add(ring);
@@ -721,12 +826,13 @@ function buildLobby() {
 }
 
 function curvedWall(cx, cz, r, a0, a1, h0, h1, thick, material, band = 0, segs = 40) {
-  const pos = [], idx = [];
+  const pos = [], idx = [], uvs = [];
   for (let i = 0; i <= segs; i++) {
     const t = i / segs, a = a0 + (a1 - a0) * t, h = h0 + (h1 - h0) * (t * t * (3 - 2 * t)), c = Math.cos(a), s = Math.sin(a);
     const ri = r - thick / 2, ro = r + thick / 2;
     const b = band ? h - band : 0;
     pos.push(cx + ri * c, b, cz + ri * s, cx + ri * c, h, cz + ri * s, cx + ro * c, b, cz + ro * s, cx + ro * c, h, cz + ro * s);
+    const u = r * (a - a0); uvs.push(u, b, u, h, u, b, u, h);
   }
   for (let i = 0; i < segs; i++) {
     const a = i * 4, b = a + 4;
@@ -734,13 +840,13 @@ function curvedWall(cx, cz, r, a0, a1, h0, h1, thick, material, band = 0, segs =
     idx.push(a + 2, a + 3, b + 2, b + 2, a + 3, b + 3); // outer
     idx.push(a + 1, b + 1, a + 3, b + 1, b + 3, a + 3); // top
   }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2)); g.setIndex(idx); g.computeVertexNormals();
   const m = new THREE.Mesh(g, material); m.castShadow = m.receiveShadow = true; m.material.side = THREE.DoubleSide; return m;
 }
 
 function buildEntrance() {
   const {x0, x1, z0, z1} = FOY;
-  slab(x0, x1, 0, FL, z0, z1, MAT.marble, world, {tile: [2.4], shadow: false});
+  slab(x0, x1 - .05, 0, FL, z0 + .05, z1 - .05, MAT.marble, world, {tile: [2.4], shadow: false, r: 0});
   slab(x0, x1, 0, 9, z0, z0 + .4, MAT.facade, world, {tile: [9, 3]});
   slab(x0, x1, 0, 9, z1 - .4, z1, MAT.facade, world, {tile: [9, 3]});
   slab(x1 - .4, x1, 0, 9, z0 + .4, -26.6, MAT.facade, world, {tile: [9, 3]});
@@ -753,8 +859,8 @@ function buildEntrance() {
   slab(x1 + .8, x1 + .86, 2.3, 2.38, z0 + .4, -27.2, MAT.gStrip, world, {shadow: false});
   const sg = sign(logoTex('#ffffff'), 3.6); sg.position.set(x1 + .82, 4.2, -29.8); sg.rotation.y = PI / 2; world.add(sg);
   // door
-  slab(x1 - .25, x1 - .15, FL, 5.2, -26.6, -22.4, MAT.glass);
-  slab(x1 - .3, x1 - .1, FL, 5.2, -24.55, -24.45, MAT.copper);
+  glazing('z', -24.5, 4.2, FL, 5.2, x1 - .2, {mullions: 1, transom: FL + 3.3});
+  for (const z of [-24.75, -24.25]) slab(x1 - .02, x1 + .02, FL + .7, FL + 2.3, z - .02, z + .02, MAT.gold, world, {r: 0});
   // canopy with rounded front
   const rounded = (P, w, d, r, i) => { const xs = i > 0 ? -.5 : -1; P.moveTo(xs, i); P.lineTo(w - r, i); P.quadraticCurveTo(w - i, i, w - i, r); P.lineTo(w - i, d - r); P.quadraticCurveTo(w - i, d - i, w - r, d - i); P.lineTo(xs, d - i); P.lineTo(xs, i); return P; };
   const w = 6.2, d = 11, sh = rounded(new THREE.Shape(), w, d, 2.2, 0);
@@ -764,7 +870,11 @@ function buildEntrance() {
   const edge = new THREE.Mesh(new THREE.ExtrudeGeometry(ring, {depth: .08, bevelEnabled: false, curveSegments: 12}).rotateX(PI / 2), MAT.gStrip); edge.position.set(x1, 5.6, -30.5); world.add(edge);
   const ch = new THREE.Mesh(new THREE.CylinderGeometry(1.1, .9, .7, 24, 1, true), MAT.gWhite); ch.position.set(x1 + 2.6, 5.1, -25); world.add(ch);
   // steps
-  for (let i = 0; i < 4; i++) slab(x1, x1 + 2.4 - i * .6, 0, .15 * (i + 1), -27.4, -21.6, MAT.stone, world, {shadow: false});
+  for (let i = 0; i < 4; i++) slab(x1, x1 + 2.42 - i * .6, 0, .15 * (i + 1), -27.4, -21.6, MAT.stone, world, {shadow: false});
+  for (const z of [-27.2, -21.8]) {           // handrails up the steps
+    for (const [x, y] of [[x1 + 2.2, .15], [x1 + .3, .6]]) slab(x - .025, x + .025, y, y + .95, z - .025, z + .025, MAT.gold, world, {r: 0});
+    const rail = new THREE.Mesh(new THREE.CylinderGeometry(.025, .025, 2.0, 10), MAT.gold); rail.position.set(x1 + 1.25, .375 + .95, z); rail.rotation.z = PI / 2 - Math.atan2(.45, 1.9); rail.castShadow = true; world.add(rail);
+  }
   // curved feature wall with the "A" and water wall
   const cw = curvedWall(26.8, -24.1, 19, .19, 1.55, 7.6, 2.6, .5, MAT.facade.clone()); world.add(cw);
   const cwTop = curvedWall(26.8, -24.1, 19, .19, 1.55, 7.64, 2.64, .54, MAT.gStrip, .1); cwTop.castShadow = false; world.add(cwTop);
@@ -789,7 +899,7 @@ function buildAncillary() {
   slab(40, 45.9, 4.6, 4.9, -72.3, -49.7, MAT.roof, roofGroup);
   slab(45.6, 48.6, 3.2, 3.45, -70, -52, MAT.facadeLight);
   slab(45.6, 48.6, 3.15, 3.2, -69.5, -52.5, MAT.gDown, world, {shadow: false});
-  for (const z of [-66, -61, -56]) slab(45.6, 45.7, 0, 2.8, z - 1, z + 1, MAT.glass);
+  for (const z of [-66, -61, -56]) glazing('z', z, 2, 0, 2.8, 45.64, {glass: MAT.glass});
   label('Service entry', 'position to confirm', 44, 6.5, -61);
   // kitchen block and link
   slab(-78, -59, 0, 5.2, -57, -24, MAT.facadeLight, world, {tile: [6, 2.6]});
@@ -1353,10 +1463,13 @@ async function main() {
   await new Promise(r => requestAnimationFrame(r));
   logoImg = await loadImage('img/logo.png');
   try { await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 1500))]); } catch {}
+  setLoad('Loading surface textures…'); await Promise.race([loadPhotos(), new Promise(r => setTimeout(r, 12000))]);
+  setLoad('Building the venue…');
   makeTextures(); makeMaterials(); makeGeometry();
   MAT.led.map = ledTex; drawLED($('#ledText').value);
   buildGround(); buildWalls(); buildBallroomShell(); buildBallroomInterior(); buildLobby(); buildEntrance(); buildAncillary();
   buildLandscape(); buildCars(); buildPeople(); buildDims();
+  flushStatic();
   buildUI();
   ENV.night = skyEnv(true); ENV.day = skyEnv(false);
   setNight(store.get('night', false));
@@ -1382,5 +1495,6 @@ async function main() {
   goView(VIEWS[start] ? start : 'aerial', true);
   renderer.setAnimationLoop(loop);
   loadEl.classList.add('done');
+  window.__advaita = {renderer, scene, camera, controls, get composer() { return composer; }};   // read-only handle for the capture and performance tools
 }
 main().catch(err => { console.error(err); setLoad('The 3D view could not start on this device (' + (err && err.message || 'WebGL error') + ').'); });
