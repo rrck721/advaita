@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {DRACOLoader} from 'three/addons/loaders/DRACOLoader.js';
+import {sampleLegs} from './ramps.js';
 
 const V3 = THREE.Vector3, PI = Math.PI;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x)), lerp = (a, b, t) => a + (b - a) * t;
@@ -175,13 +176,32 @@ export async function createRunway(opts) {
     // where the straight arm begins (t = 1.45 along the arm)
     let dJoin = 0; for (let i = 0; i <= n; i++) { const t = (X[i] - split) * ux + (Z[i] - cz) * s * uzA; if (X[i] > split + .2 && t >= 1.45) { dJoin = i * step; break; } }
     const dStair = dJoin + armLen - 1.45;
-    const R = {s, len: n * step, n, step, X, Z, dStair, dStairEnd: dStair + 2.1, dPose: dStair - 1.35};
+    const R = {s, len: n * step, n, step, X, Z, dStair, dStairEnd: dStair + 2.1, poses: [dStair - 1.35]};
     R.at = (d, o) => { const f = clamp(d, 0, R.len) / step, i = Math.min(n - 1, Math.floor(f)), k = f - i; o.x = lerp(X[i], X[i + 1], k); o.z = lerp(Z[i], Z[i + 1], k); const i0 = Math.max(0, i - 2), i1 = Math.min(n, i + 3); let dx = X[i1] - X[i0], dz = Z[i1] - Z[i0]; const l = Math.hypot(dx, dz) || 1; o.tx = dx / l; o.tz = dz / l; return o; };
     R.h = d => { if (d < R.dStair) return TOP; const i = Math.floor((d - R.dStair) / .3); return i < 7 ? FL + H * (7 - i) / 8 : FL; };
     R.tread = i => R.dStair + (i + .5) * .3;
     return R;
   }
-  const ROUTES = {1: route(1), [-1]: route(-1)};
+  let ROUTES = {1: route(1), [-1]: route(-1)};
+  /* any other runway: one loop from the +z wing, along the design's legs, back to the -z wing; corners rounded */
+  function loopRoute(spec) {
+    const first = spec.legs[0].a, last = (g => g.t === 'line' ? g.b : [g.c[0] + g.r * Math.cos(g.a1), g.c[1] + g.r * Math.sin(g.a1)])(spec.legs[spec.legs.length - 1]);
+    const wing = (sd, z) => new THREE.CatmullRomCurve3([[stageX0 + 1.3, cz + 11.2 * sd], [stageX0 + 2.6, lerp(cz + 11.2 * sd, z, .5)], [stageX0 + 4.6, z + (cz + 11.2 * sd - z) * .12], [first[0] - 1.2, z]].map(([x, zz]) => new V3(x, 0, zz)), false, 'centripetal').getSpacedPoints(400).map(p => [p.x, p.z]);
+    let raw = wing(1, first[1]).concat(sampleLegs(spec.legs)).concat(wing(-1, last[1]).reverse());
+    // even 2 cm spacing, then a ~0.9 m moving average rounds every corner into a walkable curve
+    const even = []; { let acc = 0; even.push(raw[0]); for (let i = 1; i < raw.length; i++) { const d = Math.hypot(raw[i][0] - raw[i - 1][0], raw[i][1] - raw[i - 1][1]); if (d < 1e-6) continue; acc += d; if (acc >= .02) { even.push(raw[i]); acc = 0; } } }
+    const W = 45, sm = even.map((p, i) => { if (i < W || i >= even.length - W) return p; let x = 0, z = 0; for (let k = -W; k <= W; k++) { x += even[i + k][0]; z += even[i + k][1]; } return [x / (2 * W + 1), z / (2 * W + 1)]; });
+    const cum = [0]; for (let i = 1; i < sm.length; i++) cum.push(cum[i - 1] + Math.hypot(sm[i][0] - sm[i - 1][0], sm[i][1] - sm[i - 1][1]));
+    const len = cum[cum.length - 1], step = .04, n = Math.floor(len / step), X = new Float32Array(n + 1), Z = new Float32Array(n + 1);
+    let j = 0; for (let i = 0; i <= n; i++) { const d = i * step; while (j < cum.length - 2 && cum[j + 1] < d) j++; const f = (d - cum[j]) / ((cum[j + 1] - cum[j]) || 1); X[i] = lerp(sm[j][0], sm[j + 1][0], f); Z[i] = lerp(sm[j][1], sm[j + 1][1], f); }
+    const poses = []; let from = 0;
+    for (const [px, pz] of spec.poses) { let best = from, bd = 1e9; for (let i = from; i <= n; i++) { const d = (X[i] - px) ** 2 + (Z[i] - pz) ** 2; if (d < bd) { bd = d; best = i; } } poses.push(best * step - .3); from = best + 10; }
+    const R = {s: 1, len: n * step, n, step, X, Z, dStair: Infinity, dStairEnd: Infinity, poses};
+    R.at = (d, o) => { const f = clamp(d, 0, R.len) / step, i = Math.min(n - 1, Math.floor(f)), k = f - i; o.x = lerp(X[i], X[i + 1], k); o.z = lerp(Z[i], Z[i + 1], k); const i0 = Math.max(0, i - 2), i1 = Math.min(n, i + 3); let dx = X[i1] - X[i0], dz = Z[i1] - Z[i0]; const l = Math.hypot(dx, dz) || 1; o.tx = dx / l; o.tz = dz / l; return o; };
+    R.h = () => TOP; R.tread = () => 0;
+    return R;
+  }
+  const routeOf = m => ROUTES[m.def.side] || ROUTES.loop;
 
   /* ---- characters: rigged MakeHuman bodies with fitted garments (models/<id>.glb), driven bone by bone ---- */
   function garmentMaterial(n, def) {
@@ -229,7 +249,9 @@ export async function createRunway(opts) {
     const P = {man, skirt, l1: rest.thigh_l.p.distanceTo(rest.calf_l.p), l2: rest.calf_l.p.distanceTo(rest.foot_l.p), ah: rest.foot_l.p.y, ball: Math.max(.08, rest.ball_l.p.z - rest.foot_l.p.z), heel: .055,
       hipW: Math.abs(rest.thigh_l.p.x), ua: rest.upperarm_l.p.distanceTo(rest.lowerarm_l.p), fa: rest.lowerarm_l.p.distanceTo(rest.hand_l.p),
       hipMid: new V3().addVectors(rest.thigh_l.p, rest.thigh_r.p).multiplyScalar(.5),
-      v0: man ? 1.28 : 1.12, L: man ? .74 : .64, track: man ? .085 : -.012, stance: man ? .12 : .07, hipRoll: man ? .035 : .09, hipSway: man ? .014 : .03, armSwing: man ? .24 : .15, out: man ? .1 : .03, S: 1};
+      // catwalk: long steps placed one in front of the other, strong hip roll and sway, light arm swing; men walk wider and squarer
+      v0: man ? 1.32 : 1.22, L: man ? .8 : .7, track: man ? .07 : -.035, stance: man ? .12 : .06, hipRoll: man ? .04 : .13, hipSway: man ? .018 : .045, armSwing: man ? .2 : .11, out: man ? .1 : .05,
+      knee: man ? .976 : .984, lift: man ? .06 : .05, strike: man ? -.2 : -.1, chin: man ? -.03 : -.06, lean: man ? .01 : -.02, twist: man ? .7 : 1.15, S: 1};
     // where the body surface is in the rest pose (for draping the pallu and dupattas onto it)
     const pts = [];
     for (const o of meshes) if (/skin|G_blouse|G_choli|G_coat|G_bodice|G_gown|G_nauvari/.test(o.userData.mname)) { const a = o.geometry.attributes.position, v = new V3(); for (let i = 0; i < a.count; i += 2) pts.push(v.fromBufferAttribute(a, i).applyMatrix4(o.matrixWorld).clone()); }
@@ -281,8 +303,8 @@ export async function createRunway(opts) {
     return world(m.R, f.d + off, f.lat, f.h + y, out);
   }
   function spawn(m) {
-    const R = m.R = ROUTES[m.def.side], P = m.P;
-    Object.assign(m, {active: true, d: 0, v: 0, life: 0, phase: 'walk', posed: false, poseT: 0, pw: 0, swing: -1, lastLand: 0, clock: 0, sway: 0, py: null, roll: 0, gy: 0});
+    const R = m.R = routeOf(m), P = m.P;
+    Object.assign(m, {active: true, d: 0, v: 0, life: 0, phase: 'walk', poseIdx: 0, poseT: 0, pw: 0, swing: -1, lastLand: 0, clock: 0, sway: 0, py: null, roll: 0, gy: 0});
     m.feet = [1, -1].map(side => ({side, d: side > 0 ? .04 : -.04, lat: side * P.stance, h: R.h(0), pitch: 0, u: 0}));
     m.root.visible = true; m.cloths.forEach(c => c.mesh.visible = true); place(m, 0); m.cloths.forEach(c => c.reset()); place(m, 0);
   }
@@ -301,8 +323,8 @@ export async function createRunway(opts) {
       const f = m.feet[m.swing]; f.u = Math.min(1, f.u + dt / f.dur);
       const u = f.u, k = sstep(0, 1, u), fr = f.from, to = f.to, down = to.h < fr.h - .01;
       f.d = lerp(fr.d, to.d, k); f.lat = lerp(fr.lat, to.lat, k) + (P.man ? 0 : f.side * .03 * Math.sin(PI * u));
-      f.h = fr.h + (to.h - fr.h) * (down ? sstep(.35, 1, u) : sstep(0, .55, u)) + (onStairs ? .09 : P.man ? .06 : .075) * Math.sin(PI * u) * (to.moving ? 1 : .6);
-      f.pitch = to.moving ? lerp(fr.pitch, -.22, sstep(0, .9, u)) : lerp(fr.pitch, 0, u);
+      f.h = fr.h + (to.h - fr.h) * (down ? sstep(.35, 1, u) : sstep(0, .55, u)) + (onStairs ? .09 : P.lift) * Math.sin(PI * u) * (to.moving ? 1 : .6);
+      f.pitch = to.moving ? lerp(fr.pitch, onStairs ? -.22 : P.strike, sstep(0, .9, u)) : lerp(fr.pitch, 0, u);
       if (u >= 1) { f.h = to.h; m.swing = -1; m.lastLand = m.clock; }
     }
     const L = onStairs ? .3 : P.L * clamp(m.v / P.v0, .45, 1);
@@ -341,11 +363,11 @@ export async function createRunway(opts) {
     // hip height from the legs: as high as every planted leg allows (the rise and fall of a real walk), soft knee at mid-stance
     let yT = Infinity; const Lg = (P.l1 + P.l2) * .992;
     m.feet.forEach((f, i) => { if (i === m.swing && f.u > .05 && f.u < .95) return; const hx = px + tmp.tz * f.side * P.hipW, hz = pz - tmp.tx * f.side * P.hipW, dh = Math.hypot(hx - ank[i].x, hz - ank[i].z); yT = Math.min(yT, ank[i].y + Math.sqrt(Math.max(0, Lg * Lg - dh * dh))); });
-    yT = Math.min(yT, Math.min(ank[0].y, ank[1].y) + Lg * (m.v > .3 ? .972 : .99)) - .006;
+    yT = Math.min(yT, Math.min(ank[0].y, ank[1].y) + Lg * (m.v > .3 ? P.knee : .99)) - .006;
     m.py = m.py == null || !dt ? yT : m.py + (yT - m.py) * Math.min(1, dt * 22);
     // catwalk hip roll and twist; the chest counter-rotates; the head stays level and looks ahead
     const fl = m.feet[0].d - m.feet[1].d;
-    const gy = -.13 * clamp(fl / P.L, -1, 1) * (P.man ? .7 : 1);
+    const gy = -.14 * clamp(fl / P.L, -1, 1) * P.twist;
     const rollT = m.swing >= 0 && m.feet[m.swing].to.moving ? -m.feet[m.swing].side * P.hipRoll * Math.sin(PI * m.feet[m.swing].u) : 0;
     m.roll = dt ? m.roll + (rollT - m.roll) * Math.min(1, dt * 14) : rollT;
     const pw = m.pw, turn = m.def.side * .3 * pw;
@@ -354,9 +376,9 @@ export async function createRunway(opts) {
     B.pelvis.position.copy(B.pelvis.parent.worldToLocal(vB.clone()));
     qA.copy(qB).multiply(m.rest.pelvis.q); setQ(B.pelvis, qA);
     const sy = -gy * (P.man ? .9 : .7) + turn * .35, sr = -m.roll * .8 + (m.def.id === 'pmg' ? -m.def.side * .05 * pw : 0);
-    ['spine_01', 'spine_02', 'spine_03'].forEach((n, k) => { const w = [.35, .7, 1][k]; eul.set(.015, yaw + gy + turn * .4 + sy * w, m.roll + sr * w); rotRest(m, n, eul); });
+    ['spine_01', 'spine_02', 'spine_03'].forEach((n, k) => { const w = [.35, .7, 1][k]; eul.set(P.lean * w, yaw + gy + turn * .4 + sy * w, m.roll + sr * w); rotRest(m, n, eul); });
     eul.set(.02, yaw + gy * .1 + turn * .6, m.roll * .05); rotRest(m, 'neck_01', eul);
-    eul.set(-.03 * pw, yaw + turn * .75, m.def.side * .05 * pw); rotRest(m, 'head', eul);
+    eul.set(P.chin - .03 * pw, yaw + turn * .75, m.def.side * .05 * pw); rotRest(m, 'head', eul);
     F.set(Math.sin(yaw + gy), 0, Math.cos(yaw + gy)); RT.set(-F.z, 0, F.x);
     // legs: two-bone IK onto the planted or swinging ankle; the foot rolls heel to toe; toes stay flat on the ground
     m.feet.forEach((f, i) => {
@@ -374,7 +396,7 @@ export async function createRunway(opts) {
       const side = i === 0 ? 1 : -1, sh = B['upperarm_' + s].getWorldPosition(vA);
       const legF = m.feet[1 - i], sw = clamp((legF.d - m.d) / (P.L * .6), -1, 1) * P.armSwing * clamp(m.v / P.v0 + .15, 0, 1);
       OUTV.copy(RT).multiplyScalar(-side);                        // outward for this arm
-      wrist.copy(sh).addScaledVector(UP, -(P.ua + P.fa) * .94).addScaledVector(F, sw + .03).addScaledVector(OUTV, P.skirt ? .1 : m.def.kind === 'nauvari' ? .075 : P.man ? .06 : .05);
+      wrist.copy(sh).addScaledVector(UP, -(P.ua + P.fa) * (P.man ? .94 : .91)).addScaledVector(F, sw + (P.man ? .03 : -.01)).addScaledVector(OUTV, P.skirt ? .1 : m.def.kind === 'nauvari' ? .075 : P.man ? .06 : .05);
       wrist.y += sw * sw * .5;
       pole.copy(F).multiplyScalar(-1).addScaledVector(OUTV, .25);
       const hp = !P.man && side !== m.def.side ? pw : 0;
@@ -401,8 +423,8 @@ export async function createRunway(opts) {
     // speed: catwalk pace, slower down the stairs, a clean stop for the pose at the end of the arm
     let vt = P.v0;
     if (m.d > R.dStair - .9 && m.d < R.dStairEnd + .3) vt = .6;
-    if (m.phase === 'walk' && !m.posed) { const rem = R.dPose - m.d; vt = Math.min(vt, Math.sqrt(Math.max(0, 2 * .9 * rem))); if (rem < .02) { m.phase = 'pose'; m.poseT = 0; } }
-    if (m.phase === 'pose') { vt = 0; m.poseT += dt; if (m.poseT > 3.2) { m.phase = 'walk'; m.posed = true; } }
+    if (m.phase === 'walk' && m.poseIdx < R.poses.length) { const rem = R.poses[m.poseIdx] - m.d; vt = Math.min(vt, Math.sqrt(Math.max(0, 2 * .9 * rem))); if (rem < .02) { m.phase = 'pose'; m.poseT = 0; } }
+    if (m.phase === 'pose') { vt = 0; m.poseT += dt; if (m.poseT > 3.2) { m.phase = 'walk'; m.poseIdx++; } }
     const v0 = m.v; m.v += clamp(vt - m.v, -2.2 * dt, 1.1 * dt); if (m.phase === 'pose') m.v = Math.max(0, Math.min(m.v, .3)); m.acc = (m.v - v0) / (dt || 1);
     m.d = Math.min(R.len, m.d + m.v * dt);
     const pwT = m.phase === 'pose' && m.poseT > .35 && m.poseT < 2.7 ? 1 : 0; m.pw += (pwT - m.pw) * Math.min(1, dt * 3.5);
@@ -414,7 +436,7 @@ export async function createRunway(opts) {
   }
 
   /* ---------------- show schedule: PMG opens, then one model every few seconds ---------------- */
-  let t = 0, next = 0, idx = 0;
+  let t = 0, next = 0, idx = 0, layoutKey = 'y';
   const GAP = 9.5;
   function reset() { t = 0; next = 0; idx = 0; models.forEach(m => { m.active = false; m.root.visible = false; m.cloths.forEach(c => c.mesh.visible = false); }); }
   function update(dt, force) {
@@ -426,7 +448,9 @@ export async function createRunway(opts) {
   const api = {
     group, reset, update, paused: false,
     get models() { return models; },
-    setActive(on) {
+    setActive(on, spec) {
+      const key = spec ? spec.id : 'y';
+      if (on && key !== layoutKey) { layoutKey = key; ROUTES = spec ? {loop: loopRoute(spec)} : {1: route(1), [-1]: route(-1)}; reset(); }
       if (on && !group.visible) { reset(); if (!models.length) loadModels().then(() => reset()).catch(e => console.warn('runway models', e)); }
       group.visible = on; if (!on) reset();
     },

@@ -11,6 +11,7 @@ import {GTAOPass} from 'three/addons/postprocessing/GTAOPass.js';
 import {ShaderPass} from 'three/addons/postprocessing/ShaderPass.js';
 import {Reflector} from 'three/addons/objects/Reflector.js';
 import {createRunway, loadGLB} from './runway.js';
+import {rampSpecs, pieceDist} from './ramps.js';
 
 /* ---------- basics ---------- */
 const V3 = THREE.Vector3, PI = Math.PI;
@@ -40,6 +41,9 @@ const LC = {x: -8, z: 3.5};
 const BAY = (HALL.x1 - HALL.x0) / 15;
 const STAGE = {x0: -51.2, x1: -43.2, z0: HC.z - 12, z1: HC.z + 12, h: 1.2};
 const RAMP = {split: -7.2, armLen: 21.5, ah: Math.atan2(15.5, 15), RW: 2.4};   // the fashion runway: spine from the stage, splitting into a Y
+const RAMPS = rampSpecs({cz: HC.z, x0: STAGE.x1});
+const isRamp = k => k === 'ramp' || !!RAMPS[k];
+let curRamp = null;                                    // the traced runway design in the ballroom now (null for the Y ramp)
 const LSTAGE = {x0: -35.5, x1: -29.5, z0: LC.z - 8, z1: LC.z + 8, h: 0.9};
 
 /* ---------- renderer / scene ---------- */
@@ -1043,9 +1047,9 @@ async function loadHumans() {
     let top = 0;
     g.scene.updateMatrixWorld(true);
     g.scene.traverse(o => { if (o.isMesh) { o.geometry.computeBoundingBox(); top = Math.max(top, o.geometry.boundingBox.max.y); } });
-    // seated bases: put the feet on the floor (sofa and chair seats are 0.49 m high)
+    // seated bases sit on the cushion (origin = under the hips); shorter legs settle a little deeper so the feet reach the floor
     let low = 9; g.scene.traverse(o => { if (o.isMesh) low = Math.min(low, o.geometry.boundingBox.min.y); });
-    const lift = k === 'seated' ? -.47 - low : 0; top += lift;
+    const lift = k === 'seated' ? Math.min(0, (-.47 - low) * .6) : 0; top += lift;
     const neckY = top - .27, shaded = new Map();
     g.scene.traverse(o => {
       if (!o.isMesh) return;
@@ -1114,7 +1118,7 @@ function personKit() {
   const variant = (k, female) => { const vs = HUMANS[k].map((v, i) => [v, i]).filter(([v]) => female == null || v.female === female); return pick(vs)[1]; };
   return {
     add(x, y, z, ry, s = 1, sy = s, col) { const f = R() < .5; list.push({x, y, z, ry, s: s * rr(.97, 1.03), k: 'standing', v: variant('standing', f), col: f ? pick(SARI_COLS) : col || pick(PEOPLE_COLS)}); },
-    sit(x, y, z, ry) { const f = R() < .5; list.push({x, y, z, ry: ry + rr(-.1, .1), s: rr(.95, 1.03), k: 'seated', v: variant('seated', f), col: pick(f ? SARI_COLS : PEOPLE_COLS)}); },
+    sit(x, y, z, ry) { const f = R() < .5, a = ry + rr(-.08, .08); list.push({x: x + Math.sin(a) * .1, y, z: z + Math.cos(a) * .1, ry: a, s: rr(.96, 1.02), k: 'seated', v: variant('seated', f), col: pick(f ? SARI_COLS : PEOPLE_COLS)}); },
     build(g) {
       if (!list.length || !HUMANS) return [];
       const ms = [], groups = new Map();
@@ -1247,8 +1251,109 @@ function buildRamp(g, y, ck, pk, sk, lt) {
   }
   return seats;
 }
+
+/* ---------- the other runway designs (floor-plan sketches ramp_2 … ramp_5) ---------- */
+/* an annular band (part of a ring) as one mesh, angles in radians with x = cos, z = sin */
+function bandArc(g, cx, cz, r, a0, a1, w, y0, y1, mat, shadow = true) {
+  if (a1 < a0) [a0, a1] = [a1, a0];
+  const full = a1 - a0 >= PI * 2 - 1e-3, n = Math.max(12, Math.ceil((a1 - a0) * r / .35)), ri = r - w / 2, ro = r + w / 2, pos = [], idx = [];
+  const V = (rad, a, yy) => { pos.push(cx + rad * Math.cos(a), yy, cz + rad * Math.sin(a)); return pos.length / 3 - 1; };
+  const rings = [];
+  for (let i = 0; i <= n; i++) { const a = a0 + (a1 - a0) * i / n; rings.push([V(ri, a, y1), V(ro, a, y1), V(ro, a, y0), V(ri, a, y0)]); }
+  for (let i = 0; i < n; i++) { const A = rings[i], B = rings[i + 1]; for (const k of [0, 1, 3]) { const k2 = (k + 1) % 4; idx.push(A[k], B[k], B[k2], A[k], B[k2], A[k2]); } }
+  if (!full) { const A = rings[0], B = rings[n]; idx.push(A[0], A[1], A[2], A[0], A[2], A[3], B[0], B[2], B[1], B[0], B[3], B[2]); }
+  let geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx);
+  geo = geo.toNonIndexed(); geo.computeVertexNormals();
+  const m = new THREE.Mesh(geo, mat); m.castShadow = shadow; m.receiveShadow = true; g.add(m); return m;
+}
+/* the live video console: platform, monitor desk, camera jib, railing and three operators; it faces -x (the stage) */
+function liveConsole(g, y, kx, kz, pk) {
+  slab(kx - 2, kx + 2, y, y + .45, kz - 2, kz + 2, MAT.black, g);
+  slab(kx - .9, kx + .9, y + .45, y + 1.25, kz - 1.3, kz + 1.3, MAT.trim, g);
+  const mons = kit([[new THREE.BoxGeometry(.06, .5, .85), M({color: 0x111111, emissive: 0x6d9ad8, emissiveIntensity: .9, roughness: .3})]], {shadow: false});
+  for (const dz of [-.9, 0, .9]) mons.add(kx - .95, y + 1.55, kz + dz);
+  mons.build(g);
+  const jib = new THREE.Group(); jib.position.set(kx - 1.4, y + .45, kz + 1.4);
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(.07, .12, 1.9, 10), MAT.steel); post.position.y = .95; jib.add(post);
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(3.6, .08, .08), MAT.steel); arm.position.set(-1.2, 1.95, 0); arm.rotation.z = -.18; jib.add(arm);
+  const cam = new THREE.Mesh(new THREE.BoxGeometry(.45, .28, .24), MAT.black); cam.position.set(-2.95, 2.3, 0); jib.add(cam);
+  const lens = new THREE.Mesh(new THREE.CylinderGeometry(.07, .09, .3, 12), MAT.black); lens.rotation.z = PI / 2; lens.position.set(-3.3, 2.3, 0); jib.add(lens);
+  const tally = new THREE.Mesh(new THREE.SphereGeometry(.035, 8, 6), M({color: 0x220000, emissive: 0xff2020, emissiveIntensity: 3})); tally.position.set(-2.75, 2.48, 0); jib.add(tally);
+  jib.traverse(o => { if (o.isMesh) o.castShadow = true; }); g.add(jib);
+  for (const [dx, dz] of [[1.35, -.6], [1.35, .6], [-.9, 1.75]]) pk.add(kx + dx, y + .45, kz + dz, PI / 2, 1, 1, pick(PEOPLE_COLS));
+  label('Live video console', 'camera jib + monitors', kx, y + 3.6, kz, 'inside', '', 'ball');
+  const q = 3.3, rail = (ax, az, ux, uz, len) => { for (const h of [.55, 1.02]) along(g, ax, az, ux, uz, len, .05, y + h, y + h + .05, MAT.steel, false); for (let t = 0; t <= len + .01; t += len / Math.round(len / 1.1)) along(g, ax + ux * t - ux * .025, az + uz * t - uz * .025, ux, uz, .05, .05, y, y + 1.05, MAT.steel, false); };
+  rail(kx - q, kz - q, 1, 0, 2 * q); rail(kx - q, kz + q, 1, 0, 2 * q); rail(kx - q, kz - q, 0, 1, 2 * q); rail(kx + q, kz - q, 0, 1, q - .7); rail(kx + q, kz + .7, 0, 1, q - .7);
+}
+/* videographer platform (inside the small ring): a low deck, a camera on a tripod and one operator */
+function videoPlatform(g, y, kx, kz, pk) {
+  slab(kx - 1.3, kx + 1.3, y, y + .3, kz - 1.3, kz + 1.3, MAT.black, g);
+  const tri = kit([[merge([T(new THREE.CylinderGeometry(.02, .02, 1.5, 6), .25, .7, 0, 0, 0, .35), T(new THREE.CylinderGeometry(.02, .02, 1.5, 6), -.13, .7, .22, -.3, 0, -.2), T(new THREE.CylinderGeometry(.02, .02, 1.5, 6), -.13, .7, -.22, .3, 0, -.2), T(new THREE.BoxGeometry(.4, .25, .2), 0, 1.5, 0)]), MAT.black]]);
+  tri.add(kx - .4, y + .3, kz, 0); tri.build(g);
+  pk.add(kx + .5, y + .3, kz + .2, PI / 2, 1, 1, pick(PEOPLE_COLS));
+  label('Videographer', 'inside the ring', kx, y + 2.6, kz, 'inside', '', 'ball');
+}
+/* two sofas (as rectangles 2.3 × 1.0) overlap? separating-axis test */
+function sofaOverlap(a, b) {
+  const ax = [[Math.cos(a.ry), -Math.sin(a.ry)], [Math.sin(a.ry), Math.cos(a.ry)]], bx = [[Math.cos(b.ry), -Math.sin(b.ry)], [Math.sin(b.ry), Math.cos(b.ry)]], he = [1.15, .5];
+  const dx = b.x - a.x, dz = b.z - a.z;
+  for (const axis of [...ax, ...bx]) {
+    const proj = (axes) => he[0] * Math.abs(axes[0][0] * axis[0] + axes[0][1] * axis[1]) + he[1] * Math.abs(axes[1][0] * axis[0] + axes[1][1] * axis[1]);
+    if (Math.abs(dx * axis[0] + dz * axis[1]) > proj(ax) + proj(bx)) return false;
+  }
+  return true;
+}
+/* a traced runway: deck pieces with lit edges, round joints, consoles, and sofa rows that follow the runway and face it */
+function buildRampSpec(g, y, spec, sk, pk) {
+  const {RW} = RAMP, H = STAGE.h, top = y + H, deck = M({color: 0x0d0c0c, roughness: .22, metalness: .1}), edge = MAT.gWhite;
+  for (const p of spec.pieces) {
+    if (p.t === 'line') {
+      const [ax, az] = p.a, [bx, bz] = p.b, len = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / len, uz = (bz - az) / len;
+      along(g, ax, az, ux, uz, len, RW, y, top, deck);
+      for (const sd of [1, -1]) { const nx = -uz * sd * (RW / 2 - .03), nz = ux * sd * (RW / 2 - .03); along(g, ax + nx, az + nz, ux, uz, len, .05, top, top + .015, edge, false); }
+    } else {
+      bandArc(g, p.c[0], p.c[1], p.r, p.a0, p.a1, RW, y, top, deck);
+      for (const sd of [1, -1]) bandArc(g, p.c[0], p.c[1], p.r + sd * (RW / 2 - .03), p.a0, p.a1, .05, top, top + .015, edge, false);
+    }
+  }
+  for (const [hx, hz] of spec.hubs) { const hub = new THREE.Mesh(new THREE.CylinderGeometry(RW / 2, RW / 2, H, 28), deck); hub.position.set(hx, y + H / 2, hz); hub.castShadow = hub.receiveShadow = true; g.add(hub); }
+  for (const c of spec.consoles) (c.kind === 'video' ? videoPlatform : liveConsole)(g, y, c.x, c.z, pk);
+  label(spec.label, `${RW} m wide · ${H} m high`, (STAGE.x1 + spec.pieces[0].b[0]) / 2, top + 1.6, HC.z, 'inside', '', 'ball');
+  // sofa rows offset from every runway piece, nearest rows first; a sofa is kept only if it clears the runway, the consoles,
+  // the enclosed areas, the walls and every sofa already placed
+  const cand = [];
+  for (const p of spec.pieces) for (let r = 0; r < 12; r++) for (const sd of [1, -1]) {
+    const off = RW / 2 + 1.5 + r * 1.75;
+    if (p.t === 'line') {
+      const [ax, az] = p.a, [bx, bz] = p.b, len = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / len, uz = (bz - az) / len, nx = -uz * sd, nz = ux * sd;
+      for (let t = 1.3; t < len - .4; t += 2.5) cand.push({x: ax + ux * t + nx * off, z: az + uz * t + nz * off, fx: -nx, fz: -nz, rank: r});
+    } else {
+      const rad = p.r + sd * off; if (rad < 2.5) continue;
+      const span = p.a1 - p.a0, n = Math.floor(Math.abs(span) * rad / 2.5);
+      for (let i = 0; i < n; i++) { const a = p.a0 + span * (i + .5) / n; cand.push({x: p.c[0] + rad * Math.cos(a), z: p.c[1] + rad * Math.sin(a), fx: -Math.cos(a) * sd, fz: -Math.sin(a) * sd, rank: r}); }
+    }
+  }
+  // the hall behind the runway: straight rows facing the stage
+  const far = Math.max(...spec.pieces.flatMap(p => p.t === 'line' ? [p.a[0], p.b[0]] : [p.c[0] + p.r]), ...spec.consoles.map(k => k.x + 3.3));
+  for (let x = far + 2.4, r = 0; x < HALL.x1 - 3; x += 1.75, r++) for (let z = HC.z - 16.4; z <= HC.z + 16.5; z += 2.5) cand.push({x, z, fx: -1, fz: 0, rank: 20 + r});
+  cand.sort((a, b) => a.rank - b.rank);
+  const placed = [], clear = RW / 2 + .3;
+  for (const c of cand) {
+    c.ry = Math.atan2(-c.fx, -c.fz);
+    if (c.x < STAGE.x1 + 2.8 || c.x > HALL.x1 - 3 || Math.abs(c.z - HC.z) > 17.6) continue;
+    if (spec.inside(c.x, c.z)) continue;
+    if (spec.consoles.some(k => Math.abs(c.x - k.x) < (k.kind === 'video' ? 2.6 : 4.6) && Math.abs(c.z - k.z) < (k.kind === 'video' ? 2.6 : 4.6))) continue;
+    const cs = Math.cos(c.ry), sn = Math.sin(c.ry);
+    const probes = [[0, 0], [1.1, 0], [-1.1, 0], [1.1, .45], [-1.1, .45], [1.1, -.45], [-1.1, -.45]].map(([lx, lz]) => [c.x + lx * cs + lz * sn, c.z - lx * sn + lz * cs]);
+    if (probes.some(([px, pz]) => spec.pieces.some(p => pieceDist(p, px, pz).d < clear) || spec.hubs.some(([hx, hz]) => Math.hypot(px - hx, pz - hz) < RW / 2 + .3) || spec.inside(px, pz))) continue;
+    if (placed.some(o => sofaOverlap(o, c))) continue;
+    placed.push(c);
+  }
+  for (const c of placed) { sk.add(c.x, y, c.z, c.ry); seatSofa(pk, c.x, y, c.z, c.ry, .5); }
+  return placed.length * 3;
+}
 function buildBall(kind) {
-  clearGroup(ballGroup); dropLabels('ball');
+  clearGroup(ballGroup); dropLabels('ball'); curRamp = RAMPS[kind] || null;
   const g = ballGroup, y = FL;
   let text = 'Empty hall · 40,000 sq ft';
   if (kind === 'empty') return text;
@@ -1285,6 +1390,9 @@ function buildBall(kind) {
   } else if (kind === 'ramp') {
     const seats = buildRamp(g, y, ck, pk, sk, lt);
     text = `Fashion ramp · ${seats.toLocaleString('en-IN')} ramp-side sofa seats + 288 lounge seats`;
+  } else if (RAMPS[kind]) {
+    const seats = buildRampSpec(g, y, RAMPS[kind], sk, pk);
+    text = `${RAMPS[kind].label} · ${seats.toLocaleString('en-IN')} sofa seats facing the runway`;
   } else if (kind === 'reception') {
     const sofa = new THREE.Mesh(G.sofa, MAT.sofa); sofa.position.set(-46.5, y + STAGE.h, HC.z); sofa.rotation.y = PI / 2; g.add(sofa);
     let n = 0;
@@ -1399,7 +1507,7 @@ function viewTarget(v) {
 function goView(key, instant = false, fromTour = false) {
   const v = VIEWS[key]; if (!v) return;
   if (!fromTour) stopTour();
-  if ((key === 'console' || key === 'follow') && curBall !== 'ramp' && setBall) setBall('ramp');   // the console and the walk only exist in the ramp layout
+  if ((key === 'console' || key === 'follow') && !isRamp(curBall) && setBall) setBall('ramp');   // the console and the walk only exist in the ramp layout
   followPrev = null;
   current = key; exitWalk(true);
   $$('#views .vbtn').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === key)));
@@ -1434,7 +1542,7 @@ const ease = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
 /* tour */
 const TOUR = [
   {v: 'aerial'}, {v: 'site'}, {v: 'cutaway'}, {v: 'road'}, {v: 'gate'}, {v: 'porch'}, {v: 'forecourt'}, {v: 'lobby'},
-  {v: 'ballroom', ball: ['reception', 'theatre', 'round', 'ramp'], each: 3.2},
+  {v: 'ballroom', ball: ['reception', 'theatre', 'round', 'ramp', 'rampFan', 'rampRing', 'rampU', 'rampRingY'], each: 3.2},
   {v: 'stage'}, {v: 'corner'}, {v: 'counter'}, {v: 'follow', hold: 14},
   {v: 'lawn', lawn: ['empty', 'round', 'theatre', 'reception', 'lounge'], each: 2.8},
   {v: 'lawnEye'}, {v: 'parking'},
@@ -1475,6 +1583,7 @@ function floorAt(x, z) {
   if (x > FOY.x1 && x < FOY.x1 + 2.4 && z > -27.4 && z < -21.6) f = FL * (1 - (x - FOY.x1) / 2.4);
   if (ballGroup.children.length && inRect(x, z, STAGE)) f = FL + STAGE.h;
   if (curBall === 'ramp' && ((x > STAGE.x1 && x < -6 && Math.abs(z - HC.z) < 1.2))) f = FL + STAGE.h;
+  if (curRamp && curRamp.pieces.some(p => pieceDist(p, x, z).d < RAMP.RW / 2)) f = FL + STAGE.h;
   return f;
 }
 function enterWalk() {
@@ -1678,7 +1787,7 @@ function buildUI() {
     el.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (tour) tour.saved[key] = b.dataset.v; set(b.dataset.v); });
     let v = store.get(key, def); if (!el.querySelector(`[data-v="${v}"]`)) v = def; set(v); return set;
   };
-  setBall = seg('#ballLayout', 'ball', 'reception', v => { curBall = v; $('#cap1').innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Ballroom'; $('#cap1').append(b, ' · ' + buildBall(v)); if (show) show.setActive(v === 'ramp' && showPeople); });
+  setBall = seg('#ballLayout', 'ball', 'reception', v => { curBall = v; $('#cap1').innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Ballroom'; $('#cap1').append(b, ' · ' + buildBall(v)); if (show) show.setActive(isRamp(v) && showPeople, RAMPS[v]); });
   setLawn = seg('#lawnLayout', 'lawn', 'empty', v => { curLawn = v; $('#cap2').innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Lawn'; $('#cap2').append(b, ' · ' + buildLawnLayout(v)); });
   $('#tRoof').addEventListener('change', e => { tween = null; setRoof(e.target.checked); });
   $('#tNight').addEventListener('change', e => { if (tour) tour.saved.night = e.target.checked; setNight(e.target.checked); });
@@ -1686,7 +1795,7 @@ function buildUI() {
   $('#tDims').addEventListener('change', e => { dimGroup.visible = e.target.checked; store.set('dims', e.target.checked); });
   $('#tLabels').addEventListener('change', e => store.set('labels', e.target.checked));
   $('#tPeople').checked = showPeople;
-  $('#tPeople').addEventListener('change', e => { showPeople = e.target.checked; store.set('people', showPeople); scene.traverse(o => { if (o.userData.people) o.visible = showPeople; }); crowdLOD(true); if (show) show.setActive(curBall === 'ramp' && showPeople); });
+  $('#tPeople').addEventListener('change', e => { showPeople = e.target.checked; store.set('people', showPeople); scene.traverse(o => { if (o.userData.people) o.visible = showPeople; }); crowdLOD(true); if (show) show.setActive(isRamp(curBall) && showPeople, RAMPS[curBall]); });
   $('#tLabels').checked = store.get('labels', false); $('#tDims').checked = store.get('dims', false); dimGroup.visible = $('#tDims').checked;
   const led = $('#ledText'); led.value = store.get('led', led.value);
   led.addEventListener('input', () => { drawLED(led.value); store.set('led', led.value); });
