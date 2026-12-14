@@ -10,6 +10,7 @@ import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
 import {GTAOPass} from 'three/addons/postprocessing/GTAOPass.js';
 import {ShaderPass} from 'three/addons/postprocessing/ShaderPass.js';
 import {Reflector} from 'three/addons/objects/Reflector.js';
+import {createRunway} from './runway.js';
 
 /* ---------- basics ---------- */
 const V3 = THREE.Vector3, PI = Math.PI;
@@ -38,6 +39,7 @@ const LAWN = {x0: -37, x1: 21, z0: -20, z1: 27};
 const LC = {x: -8, z: 3.5};
 const BAY = (HALL.x1 - HALL.x0) / 15;
 const STAGE = {x0: -51.2, x1: -43.2, z0: HC.z - 12, z1: HC.z + 12, h: 1.2};
+const RAMP = {split: -7.2, armLen: 21.5, ah: Math.atan2(15.5, 15), RW: 2.4};   // the fashion runway: spine from the stage, splitting into a Y
 const LSTAGE = {x0: -35.5, x1: -29.5, z0: LC.z - 8, z1: LC.z + 8, h: 0.9};
 
 /* ---------- renderer / scene ---------- */
@@ -1070,7 +1072,7 @@ function along(g, ax, az, ux, uz, len, w, y0, y1, mat, shadow = true) {
 }
 /* runway from the stage, splitting into a Y; chairs in rows facing the runway; live video console between the arms */
 function buildRamp(g, y, ck, pk, sk, lt) {
-  const cz = HC.z, H = STAGE.h, RW = 2.4, x0 = STAGE.x1, split = -7.2, armLen = 21.5, ah = Math.atan2(15.5, 15), top = y + H;
+  const cz = HC.z, H = STAGE.h, {RW, split, armLen, ah} = RAMP, x0 = STAGE.x1, top = y + H;
   const deck = M({color: 0x0d0c0c, roughness: .22, metalness: .1}), edge = MAT.gWhite, steps = MAT.black;
   const arms = [1, -1].map(s => ({s, ux: Math.cos(ah), uz: s * Math.sin(ah)}));
   // runway: straight spine, then two arms, each with a lit edge on both sides
@@ -1256,12 +1258,13 @@ const VIEWS = {
   stage: {name: 'From the stage', p: [-46.8, FL + 3.4, HC.z], t: [30, FL + 1, HC.z], eye: true},
   corner: {name: 'Ballroom · corner', p: [36, FL + 1.8, -35], t: [-25, FL + 3.4, -66], eye: true},
   console: {name: 'Live console view', p: [5.6, FL + 3.0, HC.z], t: [-40, FL + .6, HC.z], eye: true},
+  follow: {name: 'Ramp walk · follow PMG', p: [-41, FL + 2.5, HC.z + 8.5], t: [-49.9, FL + 2.6, HC.z + 11.2]},
   counter: {name: 'Live counter', p: [-8, FL + 1.7, -62.5], t: [-19, FL + 2.6, -72], eye: true},
   lawn: {name: 'Lawn', p: [-52, 26, 46], t: [-6, 0, 2]},
   lawnEye: {name: 'Lawn · eye level', p: [17, 1.7, 24], t: [-20, 2, -6], eye: true},
   parking: {name: 'Parking', p: [50, 34, 122], t: [4, 0, 62]}
 };
-const VIEW_ORDER = ['aerial', 'site', 'cutaway', 'road', 'gate', 'porch', 'forecourt', 'lobby', 'ballroom', 'stage', 'corner', 'counter', 'console', 'lawn', 'lawnEye', 'parking'];
+const VIEW_ORDER = ['aerial', 'site', 'cutaway', 'road', 'gate', 'porch', 'forecourt', 'lobby', 'ballroom', 'stage', 'corner', 'counter', 'console', 'follow', 'lawn', 'lawnEye', 'parking'];
 const PHOTOS = [
   ['aerial.jpg', 'Aerial', 'aerial'], ['site-plan.jpg', 'Site plan', 'site'], ['road-front.jpg', 'From the road', 'road'], ['gate.jpg', 'Gate', 'gate'],
   ['porch-1.jpg', 'Entrance porch', 'porch'], ['porch-2.jpg', 'Feature wall', 'porch'], ['forecourt.jpg', 'Forecourt', 'forecourt'],
@@ -1282,15 +1285,35 @@ function viewTarget(v) {
 function goView(key, instant = false, fromTour = false) {
   const v = VIEWS[key]; if (!v) return;
   if (!fromTour) stopTour();
-  if (key === 'console' && curBall !== 'ramp' && setBall) setBall('ramp');   // the console only exists in the ramp layout
+  if ((key === 'console' || key === 'follow') && curBall !== 'ramp' && setBall) setBall('ramp');   // the console and the walk only exist in the ramp layout
+  followPrev = null;
   current = key; exitWalk(true);
   $$('#views .vbtn').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === key)));
   $('#viewName').textContent = v.name;
   try { history.replaceState(null, '', '#' + key); } catch {}
-  const {p, t} = viewTarget(v);
+  const {p, t} = v.follow ? followTarget(v) : viewTarget(v);
   if (instant || reduced) { camera.position.copy(p); controls.target.copy(t); tween = null; controls.update(); if (fromTour && tour) tourArrive(); return; }
   const dist = camera.position.distanceTo(p);
   tween = {fp: camera.position.clone(), ft: controls.target.clone(), tp: p, tt: t, k: 0, dur: Math.min(2.6, 1.1 + dist / 160), lift: Math.min(45, dist * .22)};
+}
+/* the follow view: frame PMG from ahead of her, then move the camera with her (orbiting still works) */
+let show = null, followPrev = null, pmgLabel = null;
+function followTarget(v) {
+  const L = show && show.lead();
+  if (!L) return {p: new V3(...v.p), t: new V3(...v.t)};
+  const t = L.head.clone(); t.y -= .25;
+  const side = new V3(-L.dir.z, 0, L.dir.x);
+  return {p: t.clone().addScaledVector(L.dir, 5.2).addScaledVector(side, 1.6).add(new V3(0, .55, 0)), t};
+}
+function followTick() {
+  const L = show.lead();
+  if (pmgLabel) { pmgLabel.on = !!L && show.group.visible; if (L) pmgLabel.p.copy(L.head).y += .3; }
+  if (current !== 'follow' || walking || !L) { followPrev = null; return; }
+  if (!followPrev) { followPrev = L.pos.clone(); return; }
+  const d = L.pos.clone().sub(followPrev); followPrev.copy(L.pos);
+  if (d.length() > 2) { goView('follow', false, !!tour); return; }   // she has started a new walk
+  camera.position.add(d); controls.target.add(d);
+  if (tween) { tween.tp.add(d); tween.tt.add(d); tween.fp.add(d); tween.ft.add(d); }
 }
 const ease = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
 
@@ -1298,7 +1321,7 @@ const ease = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
 const TOUR = [
   {v: 'aerial'}, {v: 'site'}, {v: 'cutaway'}, {v: 'road'}, {v: 'gate'}, {v: 'porch'}, {v: 'forecourt'}, {v: 'lobby'},
   {v: 'ballroom', ball: ['reception', 'theatre', 'round', 'ramp'], each: 3.2},
-  {v: 'stage'}, {v: 'corner'}, {v: 'counter'},
+  {v: 'stage'}, {v: 'corner'}, {v: 'counter'}, {v: 'follow', hold: 14},
   {v: 'lawn', lawn: ['empty', 'round', 'theatre', 'reception', 'lounge'], each: 2.8},
   {v: 'lawnEye'}, {v: 'parking'},
   {v: 'aerial', night: true, hold: 5}, {v: 'porch', night: true}, {v: 'lawnEye', night: true, lawn: ['round'], each: 4}
@@ -1491,6 +1514,7 @@ function watchPerf(dt) {
 const clock = new THREE.Clock();
 function loop() {
   const dt = Math.min(.05, clock.getDelta());
+  if (show) { show.update(dt); followTick(); }
   if (tween) {
     tween.k = Math.min(1, tween.k + dt / tween.dur); const e = ease(tween.k);
     camera.position.lerpVectors(tween.fp, tween.tp, e); camera.position.y += Math.sin(PI * e) * tween.lift;
@@ -1539,7 +1563,7 @@ function buildUI() {
     el.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (tour) tour.saved[key] = b.dataset.v; set(b.dataset.v); });
     let v = store.get(key, def); if (!el.querySelector(`[data-v="${v}"]`)) v = def; set(v); return set;
   };
-  setBall = seg('#ballLayout', 'ball', 'reception', v => { curBall = v; $('#cap1').innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Ballroom'; $('#cap1').append(b, ' · ' + buildBall(v)); });
+  setBall = seg('#ballLayout', 'ball', 'reception', v => { curBall = v; $('#cap1').innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Ballroom'; $('#cap1').append(b, ' · ' + buildBall(v)); if (show) show.setActive(v === 'ramp' && showPeople); });
   setLawn = seg('#lawnLayout', 'lawn', 'empty', v => { curLawn = v; $('#cap2').innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Lawn'; $('#cap2').append(b, ' · ' + buildLawnLayout(v)); });
   $('#tRoof').addEventListener('change', e => { tween = null; setRoof(e.target.checked); });
   $('#tNight').addEventListener('change', e => { if (tour) tour.saved.night = e.target.checked; setNight(e.target.checked); });
@@ -1547,7 +1571,7 @@ function buildUI() {
   $('#tDims').addEventListener('change', e => { dimGroup.visible = e.target.checked; store.set('dims', e.target.checked); });
   $('#tLabels').addEventListener('change', e => store.set('labels', e.target.checked));
   $('#tPeople').checked = showPeople;
-  $('#tPeople').addEventListener('change', e => { showPeople = e.target.checked; store.set('people', showPeople); scene.traverse(o => { if (o.userData.people) o.visible = showPeople; }); });
+  $('#tPeople').addEventListener('change', e => { showPeople = e.target.checked; store.set('people', showPeople); scene.traverse(o => { if (o.userData.people) o.visible = showPeople; }); if (show) show.setActive(curBall === 'ramp' && showPeople); });
   $('#tLabels').checked = store.get('labels', false); $('#tDims').checked = store.get('dims', false); dimGroup.visible = $('#tDims').checked;
   const led = $('#ledText'); led.value = store.get('led', led.value);
   led.addEventListener('input', () => { drawLED(led.value); store.set('led', led.value); });
@@ -1580,6 +1604,9 @@ async function main() {
   buildGround(); buildWalls(); buildBallroomShell(); buildBallroomInterior(); buildLobby(); buildEntrance(); buildAncillary();
   buildLandscape(); buildCars(); buildPeople(); buildDims();
   flushStatic();
+  setLoad('Dressing the models…');
+  try { show = await createRunway({FL, H: STAGE.h, cz: HC.z, ...RAMP, stageX0: STAGE.x0}); scene.add(show.group); pmgLabel = label('PMG', 'leads the walk', 0, 0, 0, 'inside', '', 'show'); }
+  catch (e) { console.warn('runway', e); show = null; }
   buildUI(); initChrome();
   ENV.night = skyEnv(true); ENV.day = skyEnv(false);
   setNight(store.get('night', false));
@@ -1605,6 +1632,6 @@ async function main() {
   goView(VIEWS[start] ? start : 'aerial', true);
   renderer.setAnimationLoop(loop);
   loadEl.classList.add('done');
-  window.__advaita = {renderer, scene, camera, controls, get composer() { return composer; }};   // read-only handle for the capture and performance tools
+  window.__advaita = {renderer, scene, camera, controls, get composer() { return composer; }, get show() { return show; }};   // read-only handle for the capture and performance tools
 }
 main().catch(err => { console.error(err); setLoad('The 3D view could not start on this device (' + (err && err.message || 'WebGL error') + ').'); });
