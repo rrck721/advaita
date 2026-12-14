@@ -146,7 +146,10 @@ const CAST = [
 ];
 const gltfLoader = new GLTFLoader(), draco = new DRACOLoader();
 draco.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/'); gltfLoader.setDRACOLoader(draco);
-export const loadGLB = url => gltfLoader.loadAsync(url);
+// on the Claude artifact the models are stored as assets: model-map.json maps each path to its asset url (absent on GitHub Pages)
+let modelMap = null;
+const mapped = () => modelMap || (modelMap = fetch('model-map.json').then(r => r.ok ? r.json() : {}).catch(() => ({})));
+export const loadGLB = async url => gltfLoader.loadAsync((await mapped())[url] || url);
 
 export async function createRunway(opts) {
   const {FL, H, cz, split, ah, armLen, stageX0} = opts;
