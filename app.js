@@ -1062,6 +1062,71 @@ function stageSet(group, s, led, lift) {
   return deck;
 }
 
+/* a box of length len along direction (ux, uz) from point (ax, az) */
+function along(g, ax, az, ux, uz, len, w, y0, y1, mat, shadow = true) {
+  const m = new THREE.Mesh(new RoundedBoxGeometry(len, y1 - y0, w, 1, .02), mat);
+  m.position.set(ax + ux * len / 2, (y0 + y1) / 2, az + uz * len / 2); m.rotation.y = Math.atan2(-uz, ux);
+  m.castShadow = shadow; m.receiveShadow = true; g.add(m); return m;
+}
+/* runway from the stage, splitting into a Y; chairs in rows facing the runway; live video console between the arms */
+function buildRamp(g, y, ck, pk, sk, lt) {
+  const cz = HC.z, H = STAGE.h, RW = 2.4, x0 = STAGE.x1, split = -7.2, armLen = 21.5, ah = Math.atan2(15.5, 15), top = y + H;
+  const deck = M({color: 0x0d0c0c, roughness: .22, metalness: .1}), edge = MAT.gWhite, steps = MAT.black;
+  const arms = [1, -1].map(s => ({s, ux: Math.cos(ah), uz: s * Math.sin(ah)}));
+  // runway: straight spine, then two arms, each with a lit edge on both sides
+  along(g, x0 - .05, cz, 1, 0, split - x0 + RW / 2, RW, y, top, deck);
+  for (const sd of [1, -1]) along(g, x0, cz + sd * (RW / 2 - .03), 1, 0, split - x0 - RW * .45, .05, top, top + .015, edge, false);
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(RW * .72, RW * .72, H, 6), deck); hub.position.set(split, y + H / 2, cz); hub.rotation.y = PI / 6; hub.castShadow = hub.receiveShadow = true; g.add(hub);
+  for (const a of arms) {
+    along(g, split, cz, a.ux, a.uz, armLen, RW, y, top, deck);
+    for (const sd of [1, -1]) { const nx = -a.uz * sd * (RW / 2 - .03), nz = a.ux * sd * (RW / 2 - .03); along(g, split + nx + a.ux * RW * .7, cz + nz + a.uz * RW * .7, a.ux, a.uz, armLen - RW * .7, .05, top, top + .015, edge, false); }
+    // stairs down at the end of each arm
+    const ex = split + a.ux * armLen, ez = cz + a.uz * armLen, n = 7;
+    for (let i = 0; i < n; i++) along(g, ex + a.ux * i * .3, ez + a.uz * i * .3, a.ux, a.uz, .3, RW, y, y + H * (n - i) / (n + 1), steps, false);
+    a.end = [ex + a.ux * n * .3, ez + a.uz * n * .3];
+  }
+  // seating rows parallel to the runway, bending with the arms; every chair faces the runway
+  let seats = 0;
+  const place = (x, z, fx, fz) => { if (Math.abs(z - cz) > 19.6 || x < -41.5 || x > 14) return; ck.add(x, y, z, Math.atan2(-fx, -fz)); seatChair(pk, x, y, z, Math.atan2(-fx, -fz), .45); seats++; };
+  for (const a of arms) {
+    const s = a.s, nx = -a.uz * s, nz = a.ux * s;                // arm normal pointing to the stage side
+    const flip = nx > 0 ? -1 : 1, mx = nx * flip, mz = nz * flip;
+    for (let r = 0; r < 10; r++) {
+      const d = RW / 2 + 1.8 + r * 1.1, zs = cz + s * d;          // straight row line z = zs
+      // the arm's parallel line: points p with (p - split, cz) . (mx, mz) = d; meet the straight row at x = jx
+      const jx = split + (d - (zs - cz) * mz) / mx;
+      for (let x = -40.6; x < jx - .3; x += .56) place(x, zs, 0, -s);
+      const jz = zs, len = 26;
+      for (let t = .3; t < len; t += .56) place(jx + a.ux * t, jz + a.uz * t, -mx, -mz);
+    }
+  }
+  // live video shooting console between the arms
+  const kx = split + 11.5, kz = cz;
+  slab(kx - 2, kx + 2, y, y + .45, kz - 2, kz + 2, MAT.black, g);
+  slab(kx - .9, kx + .9, y + .45, y + 1.25, kz - 1.3, kz + 1.3, MAT.trim, g);
+  const mons = kit([[new THREE.BoxGeometry(.06, .5, .85), M({color: 0x111111, emissive: 0x6d9ad8, emissiveIntensity: .9, roughness: .3})]], {shadow: false});
+  for (const dz of [-.9, 0, .9]) mons.add(kx - .95, y + 1.55, kz + dz);
+  mons.build(g);
+  // camera on a jib aimed down the runway
+  const jib = new THREE.Group(); jib.position.set(kx - 1.4, y + .45, kz + 1.4);
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(.07, .12, 1.9, 10), MAT.steel); post.position.y = .95; jib.add(post);
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(3.6, .08, .08), MAT.steel); arm.position.set(-1.2, 1.95, 0); arm.rotation.z = -.18; jib.add(arm);
+  const cam = new THREE.Mesh(new THREE.BoxGeometry(.45, .28, .24), MAT.black); cam.position.set(-2.95, 2.3, 0); jib.add(cam);
+  const lens = new THREE.Mesh(new THREE.CylinderGeometry(.07, .09, .3, 12), MAT.black); lens.rotation.z = PI / 2; lens.position.set(-3.3, 2.3, 0); jib.add(lens);
+  const tally = new THREE.Mesh(new THREE.SphereGeometry(.035, 8, 6), M({color: 0x220000, emissive: 0xff2020, emissiveIntensity: 3})); tally.position.set(-2.75, 2.48, 0); jib.add(tally);
+  jib.traverse(o => { if (o.isMesh) o.castShadow = true; }); g.add(jib);
+  const tri = kit([[merge([T(new THREE.CylinderGeometry(.02, .02, 1.5, 6), .25, .7, 0, 0, 0, .35), T(new THREE.CylinderGeometry(.02, .02, 1.5, 6), -.13, .7, .22, -.3, 0, -.2), T(new THREE.CylinderGeometry(.02, .02, 1.5, 6), -.13, .7, -.22, .3, 0, -.2), T(new THREE.BoxGeometry(.4, .25, .2), 0, 1.5, 0)]), MAT.black]]);
+  for (const a of arms) tri.add(a.end[0] + 2.2, y, a.end[1] - a.s * 1.5);
+  tri.build(g);
+  for (const [dx, dz] of [[1.35, -.6], [1.35, .6], [-.9, 1.75]]) pk.add(kx + dx, y + .45, kz + dz, PI / 2, 1, 1, pick(PEOPLE_COLS));   // operators face the runway
+  label('Live video console', 'camera jib + monitors', kx, y + 3.6, kz, 'inside', '', 'ball');
+  label('Ramp', `${RW} m wide · ${H} m high`, (x0 + split) / 2, top + 1.6, cz, 'inside', '', 'ball');
+  // lounge seating for the rest of the hall, behind the console
+  for (let r = 0; r < 8; r++) for (const base of [cz - 2 - 16.2, cz + 2]) for (let i = 0; i < 6; i++) {
+    const x = 16 + r * 3, z = base + 1.35 + i * 2.7; sk.add(x, y, z, PI / 2); lt.add(x - 1.15, y, z); seatSofa(pk, x, y, z, PI / 2);
+  }
+  return seats;
+}
 function buildBall(kind) {
   clearGroup(ballGroup); dropLabels('ball');
   const g = ballGroup, y = FL;
@@ -1097,6 +1162,9 @@ function buildBall(kind) {
     for (let i = 0; i < 5; i++) buffetLine(bk, dk, 14, 35, HC.z - 14 + i * 7, y);
     people(pk, Array.from({length: 14}, () => [rr(14, 35), y, HC.z - 14 + Math.floor(R() * 5) * 7 + 1.15]));
     text = `${(90 * 10).toLocaleString('en-IN')} seats · 90 tables of 10`;
+  } else if (kind === 'ramp') {
+    const seats = buildRamp(g, y, ck, pk, sk, lt);
+    text = `Fashion ramp · ${seats.toLocaleString('en-IN')} ramp-side seats + 288 lounge seats`;
   } else if (kind === 'reception') {
     const sofa = new THREE.Mesh(G.sofa, MAT.sofa); sofa.position.set(-46.5, y + STAGE.h, HC.z); sofa.rotation.y = PI / 2; g.add(sofa);
     let n = 0;
@@ -1223,7 +1291,7 @@ const ease = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
 /* tour */
 const TOUR = [
   {v: 'aerial'}, {v: 'site'}, {v: 'cutaway'}, {v: 'road'}, {v: 'gate'}, {v: 'porch'}, {v: 'forecourt'}, {v: 'lobby'},
-  {v: 'ballroom', ball: ['reception', 'theatre', 'round'], each: 3.2},
+  {v: 'ballroom', ball: ['reception', 'theatre', 'round', 'ramp'], each: 3.2},
   {v: 'stage'}, {v: 'corner'}, {v: 'counter'},
   {v: 'lawn', lawn: ['empty', 'round', 'theatre', 'reception', 'lounge'], each: 2.8},
   {v: 'lawnEye'}, {v: 'parking'},
@@ -1263,6 +1331,7 @@ function floorAt(x, z) {
   if (inRect(x, z, HALL) || inRect(x, z, LOB) || inRect(x, z, FOY)) f = FL;
   if (x > FOY.x1 && x < FOY.x1 + 2.4 && z > -27.4 && z < -21.6) f = FL * (1 - (x - FOY.x1) / 2.4);
   if (ballGroup.children.length && inRect(x, z, STAGE)) f = FL + STAGE.h;
+  if (curBall === 'ramp' && ((x > STAGE.x1 && x < -6 && Math.abs(z - HC.z) < 1.2))) f = FL + STAGE.h;
   return f;
 }
 function enterWalk() {
@@ -1372,13 +1441,29 @@ function updateLabels() {
 let dl = null, shotBlob = null;
 if (window.claude && typeof window.claude.use === 'function') window.claude.use('downloads').then(d => { dl = d; }).catch(() => {});
 function dataBlob(url) { const [h, b64] = url.split(','), bin = atob(b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Blob([u], {type: h.slice(5).split(';')[0]}); }
+let shotUrl = null;
+/* renders one frame at 3840 × 2160 (phones: 1920 × 1080) off the visible size, then puts the viewer back as it was */
 function snapshot() {
-  render();
-  const url = renderer.domElement.toDataURL('image/png'); shotBlob = dataBlob(url);
-  $('#shot figcaption span').textContent = 'Right-click or long-press the picture to save it.';
-  $('#shotImg').src = url; $('#shotSave').href = url; $('#shot').classList.add('on'); $('#shotClose').focus();
+  const big = !mobile, W = big ? 3840 : 1920, H = big ? 2160 : 1080, pr = renderer.getPixelRatio(), cap = $('#shot figcaption span');
+  let blob = null;
+  try {
+    renderer.setPixelRatio(1); renderer.setSize(W, H, false); camera.aspect = W / H; camera.updateProjectionMatrix();
+    if (composer) { composer.setSize(W, H); bloom.setSize(W, H); }
+    render();
+    const done = new Promise(res => renderer.domElement.toBlob(res, 'image/png'));
+    blob = done;
+  } catch (e) { console.warn('snapshot', e); }
+  renderer.setPixelRatio(pr); resize(); perf.n = perf.t = 0;
+  const modal = $('#shot'); (document.fullscreenElement || document.body).appendChild(modal);   // full screen only shows the viewer
+  modal.classList.add('on'); cap.textContent = 'Preparing the picture…'; $('#shotClose').focus();
+  Promise.resolve(blob).then(b => {
+    if (!b) { cap.textContent = 'Could not make the picture on this device.'; return; }
+    shotBlob = b; if (shotUrl) URL.revokeObjectURL(shotUrl); shotUrl = URL.createObjectURL(b);
+    $('#shotImg').src = shotUrl; $('#shotSave').href = shotUrl; $('#shotSave').download = 'advaitaa-' + current + '-' + W + 'x' + H + '.png';
+    cap.textContent = `${W} × ${H} PNG · ${(b.size / 1048576).toFixed(1)} MB. Save image, or right-click / long-press it.`;
+  });
 }
-function closeShot() { $('#shot').classList.remove('on'); $('#bShot').focus(); }
+function closeShot() { const m = $('#shot'); m.classList.remove('on'); if (!document.fullscreenElement) document.body.appendChild(m); $('#bShot').focus(); }
 
 /* resize + loop */
 function resize() {
@@ -1448,12 +1533,12 @@ function buildUI() {
   $('#shotSave').addEventListener('click', async e => {
     if (!dl || !shotBlob) return;            // outside Claude the plain download link does the work
     e.preventDefault(); const cap = $('#shot figcaption span');
-    try { await dl.save({filename: 'advaitaa-3d-' + current + '.png', data: shotBlob}); cap.textContent = 'Saved.'; }
+    try { await dl.save({filename: $('#shotSave').download, data: shotBlob}); cap.textContent = 'Saved.'; }
     catch (err) { if (err && err.code !== 'declined') cap.textContent = 'Could not save here. Right-click or long-press the picture to save it.'; }
   });
   $('#shot').addEventListener('click', e => { if (e.target.id === 'shot') closeShot(); });
   $('#bFull').addEventListener('click', async () => { try { if (document.fullscreenElement) await document.exitFullscreen(); else await viewer.requestFullscreen(); } catch {} });
-  document.addEventListener('fullscreenchange', () => { $('#bFull span').textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen'; });
+  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) document.body.appendChild($('#shot')); $('#bFull span').textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen'; });
   addEventListener('hashchange', () => { const k = location.hash.slice(1); if (VIEWS[k] && k !== current) goView(k); });
 }
 
