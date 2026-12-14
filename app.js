@@ -520,7 +520,7 @@ function makeGeometry() {
       T(new THREE.BoxGeometry(.2, .62, .03), -.05, 1.12, -.11, 0, 0, .12)]),
     womanHair: T(new THREE.CylinderGeometry(.095, .07, .3, 8), 0, 1.47, -.07),
     sitBody: merge([T(new THREE.BoxGeometry(.14, .14, .46), -.09, .07, -.2), T(new THREE.BoxGeometry(.14, .14, .46), .09, .07, -.2),
-      T(new THREE.CylinderGeometry(.065, .055, .46, 8), -.09, -.2, -.4), T(new THREE.CylinderGeometry(.065, .055, .46, 8), .09, -.2, -.4), T(new RoundedBoxGeometry(.38, .6, .21, 2, .08), 0, .36, .03),
+      T(new THREE.CylinderGeometry(.065, .055, .5, 8), -.09, -.21, -.4), T(new THREE.CylinderGeometry(.065, .055, .5, 8), .09, -.21, -.4), T(new THREE.BoxGeometry(.11, .07, .24), -.09, -.455, -.46), T(new THREE.BoxGeometry(.11, .07, .24), .09, -.455, -.46), T(new RoundedBoxGeometry(.38, .6, .21, 2, .08), 0, .36, .06, .13),
       T(new THREE.CylinderGeometry(.046, .04, .5, 6), -.235, .34, -.08, .6), T(new THREE.CylinderGeometry(.046, .04, .5, 6), .235, .34, -.08, .6)]),
     crownCore: new THREE.IcosahedronGeometry(.6, 1),
     crownCards: leafCards(mobile ? 34 : 48, 1.05, .85),
@@ -1037,12 +1037,12 @@ function personKit() {
       if (R() < .5) { woman.add(x, y, z, ry, s * .95, sy * .93, pick(SARI_COLS)); head.add(x, y, z, ry, s * .95, sy * .93, pick(SKIN)); }
       else { man.add(x, y, z, ry, s, sy, col); head.add(x, y, z, ry, s, sy, pick(SKIN)); }
     },
-    sit(x, y, z, ry) { sit.add(x, y, z, ry, 1, 1, pick(R() < .5 ? SARI_COLS : PEOPLE_COLS)); head.add(x, y - .78, z, ry, 1, 1, pick(SKIN)); },
+    sit(x, y, z, ry) { const s = rr(.94, 1.03), a = ry + rr(-.1, .1), bx = Math.sin(a) * .06, bz = Math.cos(a) * .06; sit.add(x, y, z, a, s, 1, pick(R() < .5 ? SARI_COLS : PEOPLE_COLS)); head.add(x + bx, y - .78, z + bz, a + rr(-.35, .35), s, 1, pick(SKIN)); },
     build(g) { const ms = [man, woman, sit, head].flatMap(k => k.build(g)); ms.forEach(m => { m.userData.people = true; m.visible = showPeople; }); return ms; }
   };
 }
-function seatChair(pk, x, y, z, ry, p = .4) { if (R() < p) pk.sit(x, y + .53, z, ry); }
-function seatSofa(pk, x, y, z, ry, p = .35) { for (const lx of [-.62, 0, .62]) if (R() < p) pk.sit(x + lx * Math.cos(ry) - .08 * Math.sin(ry), y + .54, z - lx * Math.sin(ry) - .08 * Math.cos(ry), ry); }
+function seatChair(pk, x, y, z, ry, p = .4) { if (R() < p) pk.sit(x, y + .5, z, ry); }
+function seatSofa(pk, x, y, z, ry, p = .35) { for (const lx of [-.62, 0, .62]) if (R() < p) pk.sit(x + lx * Math.cos(ry) - .02 * Math.sin(ry), y + .49, z - lx * Math.sin(ry) - .02 * Math.cos(ry), ry); }
 function chairKit() { return kit([[G.chairFrame, MAT.gold], [G.chairPad, MAT.chairPad]]); }
 function tableKit() { return kit([[G.tableCloth, MAT.cloth], [G.vase, MAT.gold], [G.flowers, MAT.flower, true]]); }
 function sofaKit() { return kit([[G.sofa, MAT.sofa], [G.sofaLegs, MAT.copper]]); }
@@ -1085,19 +1085,15 @@ function buildRamp(g, y, ck, pk, sk, lt) {
     for (let i = 0; i < n; i++) along(g, ex + a.ux * i * .3, ez + a.uz * i * .3, a.ux, a.uz, .3, RW, y, y + H * (n - i) / (n + 1), steps, false);
     a.end = [ex + a.ux * n * .3, ez + a.uz * n * .3];
   }
-  // seating rows parallel to the runway, bending with the arms; every chair faces the runway
+  // sofa rows parallel to the runway, bending with the arms; every sofa faces the runway
   let seats = 0;
-  const place = (x, z, fx, fz) => { if (Math.abs(z - cz) > 19.6 || x < -41.5 || x > 14) return; ck.add(x, y, z, Math.atan2(-fx, -fz)); seatChair(pk, x, y, z, Math.atan2(-fx, -fz), .45); seats++; };
+  const put = (x, z, fx, fz) => { if (Math.abs(z - cz) > 19.4) return; const ry = Math.atan2(-fx, -fz); sk.add(x, y, z, ry); seatSofa(pk, x, y, z, ry, .5); seats += 3; };
   for (const a of arms) {
-    const s = a.s, nx = -a.uz * s, nz = a.ux * s;                // arm normal pointing to the stage side
-    const flip = nx > 0 ? -1 : 1, mx = nx * flip, mz = nz * flip;
+    const s = a.s, k = Math.abs(a.uz), nx = -k, nz = s * a.ux;      // normal of the arm, pointing to the stage side
     for (let r = 0; r < 10; r++) {
-      const d = RW / 2 + 1.8 + r * 1.1, zs = cz + s * d;          // straight row line z = zs
-      // the arm's parallel line: points p with (p - split, cz) . (mx, mz) = d; meet the straight row at x = jx
-      const jx = split + (d - (zs - cz) * mz) / mx;
-      for (let x = -40.6; x < jx - .3; x += .56) place(x, zs, 0, -s);
-      const jz = zs, len = 26;
-      for (let t = .3; t < len; t += .56) place(jx + a.ux * t, jz + a.uz * t, -mx, -mz);
+      const d = RW / 2 + 1.6 + r * 1.75, t0 = d * (1 - a.ux) / k, jx = split + nx * d + a.ux * t0;   // where the straight row meets the bent one
+      for (let x = -39.6; x < jx - 1.5; x += 2.5) put(x, cz + s * d, 0, -s);
+      for (let t = t0 + 1.5; t < armLen - 1; t += 2.5) put(split + nx * d + a.ux * t, cz + nz * d + a.uz * t, -nx, -nz);
     }
   }
   // live video shooting console between the arms
@@ -1164,7 +1160,7 @@ function buildBall(kind) {
     text = `${(90 * 10).toLocaleString('en-IN')} seats · 90 tables of 10`;
   } else if (kind === 'ramp') {
     const seats = buildRamp(g, y, ck, pk, sk, lt);
-    text = `Fashion ramp · ${seats.toLocaleString('en-IN')} ramp-side seats + 288 lounge seats`;
+    text = `Fashion ramp · ${seats.toLocaleString('en-IN')} ramp-side sofa seats + 288 lounge seats`;
   } else if (kind === 'reception') {
     const sofa = new THREE.Mesh(G.sofa, MAT.sofa); sofa.position.set(-46.5, y + STAGE.h, HC.z); sofa.rotation.y = PI / 2; g.add(sofa);
     let n = 0;
@@ -1251,12 +1247,13 @@ const VIEWS = {
   ballroom: {name: 'Ballroom · centre aisle', p: [37.5, FL + 2.2, HC.z], t: [-50, FL + 3.4, HC.z], eye: true},
   stage: {name: 'From the stage', p: [-46.8, FL + 3.4, HC.z], t: [30, FL + 1, HC.z], eye: true},
   corner: {name: 'Ballroom · corner', p: [36, FL + 1.8, -35], t: [-25, FL + 3.4, -66], eye: true},
+  console: {name: 'Live console view', p: [5.6, FL + 3.0, HC.z], t: [-40, FL + .6, HC.z], eye: true},
   counter: {name: 'Live counter', p: [-8, FL + 1.7, -62.5], t: [-19, FL + 2.6, -72], eye: true},
   lawn: {name: 'Lawn', p: [-52, 26, 46], t: [-6, 0, 2]},
   lawnEye: {name: 'Lawn · eye level', p: [17, 1.7, 24], t: [-20, 2, -6], eye: true},
   parking: {name: 'Parking', p: [50, 34, 122], t: [4, 0, 62]}
 };
-const VIEW_ORDER = ['aerial', 'site', 'cutaway', 'road', 'gate', 'porch', 'forecourt', 'lobby', 'ballroom', 'stage', 'corner', 'counter', 'lawn', 'lawnEye', 'parking'];
+const VIEW_ORDER = ['aerial', 'site', 'cutaway', 'road', 'gate', 'porch', 'forecourt', 'lobby', 'ballroom', 'stage', 'corner', 'counter', 'console', 'lawn', 'lawnEye', 'parking'];
 const PHOTOS = [
   ['aerial.jpg', 'Aerial', 'aerial'], ['site-plan.jpg', 'Site plan', 'site'], ['road-front.jpg', 'From the road', 'road'], ['gate.jpg', 'Gate', 'gate'],
   ['porch-1.jpg', 'Entrance porch', 'porch'], ['porch-2.jpg', 'Feature wall', 'porch'], ['forecourt.jpg', 'Forecourt', 'forecourt'],
@@ -1277,6 +1274,7 @@ function viewTarget(v) {
 function goView(key, instant = false, fromTour = false) {
   const v = VIEWS[key]; if (!v) return;
   if (!fromTour) stopTour();
+  if (key === 'console' && curBall !== 'ramp' && setBall) setBall('ramp');   // the console only exists in the ramp layout
   current = key; exitWalk(true);
   $$('#views .vbtn').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === key)));
   $('#viewName').textContent = v.name;
