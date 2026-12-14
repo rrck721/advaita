@@ -42,6 +42,8 @@ export function rampSpecs({cz, x0}) {
       pieces: [line(P(x0, zl), P(xe, zl)), line(P(x0, zu), P(xe, zu)), line(P(xe, zl), P(xe, zu))], hubs: [P(xe, zl), P(xe, zu)],
       consoles: [{x: xe + 7, z: cz, kind: 'main'}],
       inside: (x, z) => x > x0 && x < xe && z > zu && z < zl,
+      extend: true, backFill: false, rowsFrom: [0, 1],                         // only the two long runways set rows, and they run on to the back wall
+      aisle: (x, z) => x > xe + 1 && Math.abs(z - cz) < 2.6,                   // a clear aisle behind the U, past the console
       legs: [line(P(x0, zl), P(xe, zl)), line(P(xe, zl), P(xe, zu)), line(P(xe, zu), P(x0, zu))],
       poses: [P(xe, (zl + zu) / 2)]
     };
@@ -57,6 +59,9 @@ export function rampSpecs({cz, x0}) {
       pieces: [line(P(x0, cz), J1), arc(c, r, -Math.PI, Math.PI), line(J2, S), line(S, lo), line(S, up)], hubs: [J1, J2, S],
       consoles: [{x: c[0], z: cz, kind: 'video'}, {x: 5.8, z: cz, kind: 'main'}],
       inside: inCircle(c, r - 1.2),
+      // between the arms and behind them the seating follows the Y ramp: columns round the console, then a lounge with tables
+      backFill: false, lounge: {S, kx: 5.8, ang: ang(lo[1] - cz, lo[0] - S[0])},
+      reserved: (x, z) => x > 13.5 || (x > S[0] + .5 && Math.abs(z - cz) < (x - S[0]) * (lo[1] - cz) / (lo[0] - S[0]) - .8),
       legs: [line(P(x0, cz + L), P(J1[0] - .6, cz + L)), arc(c, r, Math.PI - e, e), line(P(J2[0] + .6, cz + L), P(S[0] - 1, cz + L)),
         line(loOutA, loOutB), line(loOutB, loBackA), line(loBackA, loBackB),
         line(upOutA, upOutB), line(upOutB, upBackA), line(upBackA, upBackB),

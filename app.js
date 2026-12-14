@@ -509,8 +509,8 @@ function makeGeometry() {
     tableCloth: merge([T(new THREE.CylinderGeometry(.92, .92, .03, 28), 0, .765, 0), T(new THREE.CylinderGeometry(.93, 1.0, .75, 28, 1, true), 0, .375, 0)]),
     vase: T(new THREE.CylinderGeometry(.05, .07, .3, 10), 0, .93, 0),
     flowers: T(new THREE.IcosahedronGeometry(.17, 1), 0, 1.13, 0),
-    sofa: merge([T(new RoundedBoxGeometry(1.9, .42, .85, 3, .14), 0, .33, 0), T(new RoundedBoxGeometry(.3, .6, .85, 3, .14), -1.02, .42, 0), T(new RoundedBoxGeometry(.3, .6, .85, 3, .14), 1.02, .42, 0),
-      ...[-.62, 0, .62].map(x => T(new THREE.SphereGeometry(.5, 16, 10).scale(.64, .5, .3), x, .78, .27))]),
+    sofa: merge([T(new RoundedBoxGeometry(1.9, .34, .85, 3, .12), 0, .29, 0), T(new RoundedBoxGeometry(.3, .6, .85, 3, .14), -1.02, .42, 0), T(new RoundedBoxGeometry(.3, .6, .85, 3, .14), 1.02, .42, 0),
+      ...[-.62, 0, .62].map(x => T(new THREE.SphereGeometry(.5, 16, 10).scale(.64, .5, .26), x, .7, .3))]),
     sofaLegs: merge([[-1, -.3], [1, -.3], [-1, .3], [1, .3]].map(([x, z]) => T(new THREE.CylinderGeometry(.025, .02, .14, 6), x, .07, z))),
     lowTable: T(new THREE.CylinderGeometry(.45, .42, .45, 20), 0, .225, 0),
     cocktail: new THREE.LatheGeometry([[0, 1.1], [.38, 1.1], [.38, 1.07], [.14, .8], [.09, .62], [.12, .4], [.3, .02], [.3, 0], [0, 0]].map(([x, y]) => new THREE.Vector2(x, y)), 20),
@@ -1049,7 +1049,7 @@ async function loadHumans() {
     g.scene.traverse(o => { if (o.isMesh) { o.geometry.computeBoundingBox(); top = Math.max(top, o.geometry.boundingBox.max.y); } });
     // seated bases sit on the cushion (origin = under the hips); shorter legs settle a little deeper so the feet reach the floor
     let low = 9; g.scene.traverse(o => { if (o.isMesh) low = Math.min(low, o.geometry.boundingBox.min.y); });
-    const lift = k === 'seated' ? Math.min(0, (-.47 - low) * .6) : 0; top += lift;
+    const lift = k === 'seated' ? Math.max(-.12, Math.min(.04, -.45 - low)) * .6 : 0; top += lift;
     const neckY = top - .27, shaded = new Map();
     g.scene.traverse(o => {
       if (!o.isMesh) return;
@@ -1118,7 +1118,7 @@ function personKit() {
   const variant = (k, female) => { const vs = HUMANS[k].map((v, i) => [v, i]).filter(([v]) => female == null || v.female === female); return pick(vs)[1]; };
   return {
     add(x, y, z, ry, s = 1, sy = s, col) { const f = R() < .5; list.push({x, y, z, ry, s: s * rr(.97, 1.03), k: 'standing', v: variant('standing', f), col: f ? pick(SARI_COLS) : col || pick(PEOPLE_COLS)}); },
-    sit(x, y, z, ry) { const f = R() < .5, a = ry + rr(-.08, .08); list.push({x: x + Math.sin(a) * .1, y, z: z + Math.cos(a) * .1, ry: a, s: rr(.96, 1.02), k: 'seated', v: variant('seated', f), col: pick(f ? SARI_COLS : PEOPLE_COLS)}); },
+    sit(x, y, z, ry) { const f = R() < .5, a = ry + rr(-.08, .08); list.push({x: x - Math.sin(ry) * .04, y, z: z - Math.cos(ry) * .04, ry: a, s: rr(.96, 1.02), k: 'seated', v: variant('seated', f), col: pick(f ? SARI_COLS : PEOPLE_COLS)}); },
     build(g) {
       if (!list.length || !HUMANS) return [];
       const ms = [], groups = new Map();
@@ -1162,7 +1162,7 @@ function crowdLOD(force) {
   }
 }
 function seatChair(pk, x, y, z, ry, p = .4) { if (R() < p) pk.sit(x, y + .5, z, ry); }
-function seatSofa(pk, x, y, z, ry, p = .35) { for (const lx of [-.62, 0, .62]) if (R() < p) pk.sit(x + lx * Math.cos(ry) - .02 * Math.sin(ry), y + .49, z - lx * Math.sin(ry) - .02 * Math.cos(ry), ry); }
+function seatSofa(pk, x, y, z, ry, p = .35) { for (const lx of [-.62, 0, .62]) if (R() < p) pk.sit(x + lx * Math.cos(ry), y + .45, z - lx * Math.sin(ry), ry); }   // on the 0.46 m cushion, hips mid-seat
 function chairKit() { return kit([[G.chairFrame, MAT.gold], [G.chairPad, MAT.chairPad]]); }
 function tableKit() { return kit([[G.tableCloth, MAT.cloth], [G.vase, MAT.gold], [G.flowers, MAT.flower, true]]); }
 function sofaKit() { return kit([[G.sofa, MAT.sofa], [G.sofaLegs, MAT.copper]]); }
@@ -1304,7 +1304,7 @@ function sofaOverlap(a, b) {
   return true;
 }
 /* a traced runway: deck pieces with lit edges, round joints, consoles, and sofa rows that follow the runway and face it */
-function buildRampSpec(g, y, spec, sk, pk) {
+function buildRampSpec(g, y, spec, sk, pk, lt) {
   const {RW} = RAMP, H = STAGE.h, top = y + H, deck = M({color: 0x0d0c0c, roughness: .22, metalness: .1}), edge = MAT.gWhite;
   for (const p of spec.pieces) {
     if (p.t === 'line') {
@@ -1322,11 +1322,11 @@ function buildRampSpec(g, y, spec, sk, pk) {
   // sofa rows offset from every runway piece, nearest rows first; a sofa is kept only if it clears the runway, the consoles,
   // the enclosed areas, the walls and every sofa already placed
   const cand = [];
-  for (const p of spec.pieces) for (let r = 0; r < 12; r++) for (const sd of [1, -1]) {
+  for (const p of spec.pieces.filter((_, i) => !spec.rowsFrom || spec.rowsFrom.includes(i))) for (let r = 0; r < 12; r++) for (const sd of [1, -1]) {
     const off = RW / 2 + 1.5 + r * 1.75;
     if (p.t === 'line') {
       const [ax, az] = p.a, [bx, bz] = p.b, len = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / len, uz = (bz - az) / len, nx = -uz * sd, nz = ux * sd;
-      for (let t = 1.3; t < len - .4; t += 2.5) cand.push({x: ax + ux * t + nx * off, z: az + uz * t + nz * off, fx: -nx, fz: -nz, rank: r});
+      for (let t = 1.3; t < (spec.extend ? len + 60 : len - .4); t += 2.5) cand.push({x: ax + ux * t + nx * off, z: az + uz * t + nz * off, fx: -nx, fz: -nz, rank: r});
     } else {
       const rad = p.r + sd * off; if (rad < 2.5) continue;
       const span = p.a1 - p.a0, n = Math.floor(Math.abs(span) * rad / 2.5);
@@ -1335,13 +1335,13 @@ function buildRampSpec(g, y, spec, sk, pk) {
   }
   // the hall behind the runway: straight rows facing the stage
   const far = Math.max(...spec.pieces.flatMap(p => p.t === 'line' ? [p.a[0], p.b[0]] : [p.c[0] + p.r]), ...spec.consoles.map(k => k.x + 3.3));
-  for (let x = far + 2.4, r = 0; x < HALL.x1 - 3; x += 1.75, r++) for (let z = HC.z - 16.4; z <= HC.z + 16.5; z += 2.5) cand.push({x, z, fx: -1, fz: 0, rank: 20 + r});
+  if (spec.backFill !== false) for (let x = far + 2.4, r = 0; x < HALL.x1 - 3; x += 1.75, r++) for (let z = HC.z - 16.4; z <= HC.z + 16.5; z += 2.5) cand.push({x, z, fx: -1, fz: 0, rank: 20 + r});
   cand.sort((a, b) => a.rank - b.rank);
   const placed = [], clear = RW / 2 + .3;
   for (const c of cand) {
     c.ry = Math.atan2(-c.fx, -c.fz);
     if (c.x < STAGE.x1 + 2.8 || c.x > HALL.x1 - 3 || Math.abs(c.z - HC.z) > 17.6) continue;
-    if (spec.inside(c.x, c.z)) continue;
+    if (spec.inside(c.x, c.z) || (spec.aisle && spec.aisle(c.x, c.z)) || (spec.reserved && spec.reserved(c.x, c.z))) continue;
     if (spec.consoles.some(k => Math.abs(c.x - k.x) < (k.kind === 'video' ? 2.6 : 4.6) && Math.abs(c.z - k.z) < (k.kind === 'video' ? 2.6 : 4.6))) continue;
     const cs = Math.cos(c.ry), sn = Math.sin(c.ry);
     const probes = [[0, 0], [1.1, 0], [-1.1, 0], [1.1, .45], [-1.1, .45], [1.1, -.45], [-1.1, -.45]].map(([lx, lz]) => [c.x + lx * cs + lz * sn, c.z - lx * sn + lz * cs]);
@@ -1350,7 +1350,18 @@ function buildRampSpec(g, y, spec, sk, pk) {
     placed.push(c);
   }
   for (const c of placed) { sk.add(c.x, y, c.z, c.ry); seatSofa(pk, c.x, y, c.z, c.ry, .5); }
-  return placed.length * 3;
+  let seats = placed.length * 3;
+  if (spec.lounge) {
+    const {S, kx, ang} = spec.lounge, t = Math.tan(ang);
+    for (const [x, z0] of [[kx - 6.2, 2.2], [kx - 3.4, 4.9], [kx + 3.4, 4.9], [kx + 6.2, 2.2], [kx + 9, 2.2]]) {
+      const z1 = Math.min(15.6, (x - S[0]) * t - 3.4);
+      for (const sd of [1, -1]) for (let z = z0 + 1.2; z + 1.2 <= z1 + .01; z += 2.5) { sk.add(x, y, HC.z + sd * z, PI / 2); seatSofa(pk, x, y, HC.z + sd * z, PI / 2, .5); seats += 3; }
+    }
+    for (let r = 0; r < 8; r++) for (const base of [HC.z - 18.2, HC.z + 2]) for (let i = 0; i < 6; i++) {
+      const x = 16 + r * 3, z = base + 1.35 + i * 2.7; sk.add(x, y, z, PI / 2); lt.add(x - 1.15, y, z); seatSofa(pk, x, y, z, PI / 2); seats += 3;
+    }
+  }
+  return seats;
 }
 function buildBall(kind) {
   clearGroup(ballGroup); dropLabels('ball'); curRamp = RAMPS[kind] || null;
@@ -1391,7 +1402,7 @@ function buildBall(kind) {
     const seats = buildRamp(g, y, ck, pk, sk, lt);
     text = `Fashion ramp · ${seats.toLocaleString('en-IN')} ramp-side sofa seats + 288 lounge seats`;
   } else if (RAMPS[kind]) {
-    const seats = buildRampSpec(g, y, RAMPS[kind], sk, pk);
+    const seats = buildRampSpec(g, y, RAMPS[kind], sk, pk, lt);
     text = `${RAMPS[kind].label} · ${seats.toLocaleString('en-IN')} sofa seats facing the runway`;
   } else if (kind === 'reception') {
     const sofa = new THREE.Mesh(G.sofa, MAT.sofa); sofa.position.set(-46.5, y + STAGE.h, HC.z); sofa.rotation.y = PI / 2; g.add(sofa);
