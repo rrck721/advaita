@@ -1992,6 +1992,6 @@ async function main() {
   goView(VIEWS[start] ? start : 'aerial', true);
   renderer.setAnimationLoop(loop);
   loadEl.classList.add('done');
-  window.__advaita = {renderer, scene, camera, controls, get composer() { return composer; }, get show() { return show; }, get crew() { return crewSys; }, get team() { return team; }, pickDebug(cx, cy) { const r = renderer.domElement.getBoundingClientRect(); _ndc.set((cx - r.left) / r.width * 2 - 1, -(cy - r.top) / r.height * 2 + 1); ray.setFromCamera(_ndc, camera); ray.far = Infinity; return ray.intersectObjects([world, ballGroup, lawnGroup, roofGroup], true).slice(0, 4).map(h => [h.object.type, solid(h), h.point.y.toFixed(2), h.face && h.face.normal.clone().transformDirection(h.object.matrixWorld).y.toFixed(2), floorAt(h.point.x, h.point.z)].join(" ")).join(" | "); }};   // read-only handle for the capture and performance tools
+  window.__advaita = {renderer, scene, camera, controls, get composer() { return composer; }, get show() { return show; }, get crew() { return crewSys; }, get team() { return team; }};   // read-only handle for the capture and performance tools
 }
 main().catch(err => { console.error(err); setLoad('The 3D view could not start on this device (' + (err && err.message || 'WebGL error') + ').'); });
