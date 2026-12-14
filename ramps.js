@@ -36,14 +36,14 @@ export function rampSpecs({cz, x0}) {
 
   // ramp_4: two parallel runways joined at the far end (a U); out on the south one, back on the north one
   const u = (() => {
-    const zl = -48.2 - (-52.7 - cz), zu = -58.3 - (-52.7 - cz), xe = 13.4;
+    const zl = cz + 5.05, zu = cz - 5.05, xe = 13.4;                         // centred on the stage
     return {
       id: 'rampU', label: 'U-turn ramp',
       pieces: [line(P(x0, zl), P(xe, zl)), line(P(x0, zu), P(xe, zu)), line(P(xe, zl), P(xe, zu))], hubs: [P(xe, zl), P(xe, zu)],
       consoles: [{x: xe + 7, z: cz, kind: 'main'}],
       inside: (x, z) => x > x0 && x < xe && z > zu && z < zl,
-      extend: true, backFill: false, rowsFrom: [0, 1],                         // only the two long runways set rows, and they run on to the back wall
-      aisle: (x, z) => x > xe + 1 && Math.abs(z - cz) < 2.6,                   // a clear aisle behind the U, past the console
+      // straight rows beside the two long runways, then rows that curve round the U end (as on the ring ramp)
+      backFill: false, rowsFrom: [0, 1], seatArcs: [arc(P(xe, cz), 5.05, -Math.PI / 2, Math.PI / 2)],
       legs: [line(P(x0, zl), P(xe, zl)), line(P(xe, zl), P(xe, zu)), line(P(xe, zu), P(x0, zu))],
       poses: [P(xe, (zl + zu) / 2)]
     };

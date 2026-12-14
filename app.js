@@ -1310,7 +1310,9 @@ function buildRampSpec(g, y, spec, sk, pk, lt) {
     if (p.t === 'line') {
       const [ax, az] = p.a, [bx, bz] = p.b, len = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / len, uz = (bz - az) / len;
       along(g, ax, az, ux, uz, len, RW, y, top, deck);
-      for (const sd of [1, -1]) { const nx = -uz * sd * (RW / 2 - .03), nz = ux * sd * (RW / 2 - .03); along(g, ax + nx, az + nz, ux, uz, len, .05, top, top + .015, edge, false); }
+      // lit edges stop short of a joint so they never cross another runway's deck
+      const atHub = (hx, hz) => spec.hubs.some(([qx, qz]) => Math.hypot(hx - qx, hz - qz) < .1), s0 = atHub(ax, az) ? RW / 2 : 0, s1 = atHub(bx, bz) ? RW / 2 : 0;
+      for (const sd of [1, -1]) { const nx = -uz * sd * (RW / 2 - .03), nz = ux * sd * (RW / 2 - .03); along(g, ax + nx + ux * s0, az + nz + uz * s0, ux, uz, len - s0 - s1, .05, top, top + .015, edge, false); }
     } else {
       bandArc(g, p.c[0], p.c[1], p.r, p.a0, p.a1, RW, y, top, deck);
       for (const sd of [1, -1]) bandArc(g, p.c[0], p.c[1], p.r + sd * (RW / 2 - .03), p.a0, p.a1, .05, top, top + .015, edge, false);
@@ -1322,7 +1324,7 @@ function buildRampSpec(g, y, spec, sk, pk, lt) {
   // sofa rows offset from every runway piece, nearest rows first; a sofa is kept only if it clears the runway, the consoles,
   // the enclosed areas, the walls and every sofa already placed
   const cand = [];
-  for (const p of spec.pieces.filter((_, i) => !spec.rowsFrom || spec.rowsFrom.includes(i))) for (let r = 0; r < 12; r++) for (const sd of [1, -1]) {
+  for (const p of spec.pieces.filter((_, i) => !spec.rowsFrom || spec.rowsFrom.includes(i)).concat(spec.seatArcs || [])) for (let r = 0; r < 12; r++) for (const sd of [1, -1]) {
     const off = RW / 2 + 1.5 + r * 1.75;
     if (p.t === 'line') {
       const [ax, az] = p.a, [bx, bz] = p.b, len = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / len, uz = (bz - az) / len, nx = -uz * sd, nz = ux * sd;
