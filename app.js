@@ -12,6 +12,7 @@ import {ShaderPass} from 'three/addons/postprocessing/ShaderPass.js';
 import {Reflector} from 'three/addons/objects/Reflector.js';
 import {createRunway, loadGLB} from './runway.js';
 import {rampSpecs, pieceDist} from './ramps.js';
+import {createCrew} from './crew.js';
 
 /* ---------- basics ---------- */
 const V3 = THREE.Vector3, PI = Math.PI;
@@ -1216,30 +1217,12 @@ function buildRamp(g, y, ck, pk, sk, lt) {
       for (let t = t0 + 1.5; t < armLen - 1; t += 2.5) put(split + nx * d + a.ux * t, cz + nz * d + a.uz * t, -nx, -nz);
     }
   }
-  // live video shooting console between the arms
-  const kx = split + 11.5, kz = cz;
-  slab(kx - 2, kx + 2, y, y + .45, kz - 2, kz + 2, MAT.black, g);
-  slab(kx - .9, kx + .9, y + .45, y + 1.25, kz - 1.3, kz + 1.3, MAT.trim, g);
-  const mons = kit([[new THREE.BoxGeometry(.06, .5, .85), M({color: 0x111111, emissive: 0x6d9ad8, emissiveIntensity: .9, roughness: .3})]], {shadow: false});
-  for (const dz of [-.9, 0, .9]) mons.add(kx - .95, y + 1.55, kz + dz);
-  mons.build(g);
-  // camera on a jib aimed down the runway
-  const jib = new THREE.Group(); jib.position.set(kx - 1.4, y + .45, kz + 1.4);
-  const post = new THREE.Mesh(new THREE.CylinderGeometry(.07, .12, 1.9, 10), MAT.steel); post.position.y = .95; jib.add(post);
-  const arm = new THREE.Mesh(new THREE.BoxGeometry(3.6, .08, .08), MAT.steel); arm.position.set(-1.2, 1.95, 0); arm.rotation.z = -.18; jib.add(arm);
-  const cam = new THREE.Mesh(new THREE.BoxGeometry(.45, .28, .24), MAT.black); cam.position.set(-2.95, 2.3, 0); jib.add(cam);
-  const lens = new THREE.Mesh(new THREE.CylinderGeometry(.07, .09, .3, 12), MAT.black); lens.rotation.z = PI / 2; lens.position.set(-3.3, 2.3, 0); jib.add(lens);
-  const tally = new THREE.Mesh(new THREE.SphereGeometry(.035, 8, 6), M({color: 0x220000, emissive: 0xff2020, emissiveIntensity: 3})); tally.position.set(-2.75, 2.48, 0); jib.add(tally);
-  jib.traverse(o => { if (o.isMesh) o.castShadow = true; }); g.add(jib);
+  // the live console between the arms (desk, decks, lighting desk, camera; staffed by the crew)
+  const kx = split + 11.5, kz = cz; liveConsole(g, y, kx, kz);
   const tri = kit([[merge([T(new THREE.CylinderGeometry(.02, .02, 1.5, 6), .25, .7, 0, 0, 0, .35), T(new THREE.CylinderGeometry(.02, .02, 1.5, 6), -.13, .7, .22, -.3, 0, -.2), T(new THREE.CylinderGeometry(.02, .02, 1.5, 6), -.13, .7, -.22, .3, 0, -.2), T(new THREE.BoxGeometry(.4, .25, .2), 0, 1.5, 0)]), MAT.black]]);
   for (const a of arms) tri.add(a.end[0] + 2.2, y, a.end[1] - a.s * 1.5);
   tri.build(g);
-  for (const [dx, dz] of [[1.35, -.6], [1.35, .6], [-.9, 1.75]]) pk.add(kx + dx, y + .45, kz + dz, PI / 2, 1, 1, pick(PEOPLE_COLS));   // operators face the runway
-  label('Live video console', 'camera jib + monitors', kx, y + 3.6, kz, 'inside', '', 'ball');
   label('Ramp', `${RW} m wide · ${H} m high`, (x0 + split) / 2, top + 1.6, cz, 'inside', '', 'ball');
-  // railing around the console, with a gap at the back to walk in
-  { const q = 3.3, rail = (ax, az, ux, uz, len) => { for (const h of [.55, 1.02]) along(g, ax, az, ux, uz, len, .05, y + h, y + h + .05, MAT.steel, false); for (let t = 0; t <= len + .01; t += len / Math.round(len / 1.1)) along(g, ax + ux * t - ux * .025, az + uz * t - uz * .025, ux, uz, .05, .05, y, y + 1.05, MAT.steel, false); };
-    rail(kx - q, kz - q, 1, 0, 2 * q); rail(kx - q, kz + q, 1, 0, 2 * q); rail(kx - q, kz - q, 0, 1, 2 * q); rail(kx + q, kz - q, 0, 1, q - .7); rail(kx + q, kz + .7, 0, 1, q - .7); }
   // sofa rows between the arms, behind and beside the console, facing the stage
   for (const [x, z0] of [[kx, 4.2], [kx + 3.1, 4.2], [kx + 5.9, 2.2], [kx + 8.7, 2.2]]) {
     const z1 = Math.min(13.8, (x - split) * Math.tan(ah) - 3.6);
@@ -1266,22 +1249,43 @@ function bandArc(g, cx, cz, r, a0, a1, w, y0, y1, mat, shadow = true) {
   geo = geo.toNonIndexed(); geo.computeVertexNormals();
   const m = new THREE.Mesh(geo, mat); m.castShadow = shadow; m.receiveShadow = true; g.add(m); return m;
 }
-/* the live video console: platform, monitor desk, camera jib, railing and three operators; it faces -x (the stage) */
-function liveConsole(g, y, kx, kz, pk) {
-  slab(kx - 2, kx + 2, y, y + .45, kz - 2, kz + 2, MAT.black, g);
-  slab(kx - .9, kx + .9, y + .45, y + 1.25, kz - 1.3, kz + 1.3, MAT.trim, g);
-  const mons = kit([[new THREE.BoxGeometry(.06, .5, .85), M({color: 0x111111, emissive: 0x6d9ad8, emissiveIntensity: .9, roughness: .3})]], {shadow: false});
-  for (const dz of [-.9, 0, .9]) mons.add(kx - .95, y + 1.55, kz + dz);
-  mons.build(g);
-  const jib = new THREE.Group(); jib.position.set(kx - 1.4, y + .45, kz + 1.4);
-  const post = new THREE.Mesh(new THREE.CylinderGeometry(.07, .12, 1.9, 10), MAT.steel); post.position.y = .95; jib.add(post);
-  const arm = new THREE.Mesh(new THREE.BoxGeometry(3.6, .08, .08), MAT.steel); arm.position.set(-1.2, 1.95, 0); arm.rotation.z = -.18; jib.add(arm);
-  const cam = new THREE.Mesh(new THREE.BoxGeometry(.45, .28, .24), MAT.black); cam.position.set(-2.95, 2.3, 0); jib.add(cam);
-  const lens = new THREE.Mesh(new THREE.CylinderGeometry(.07, .09, .3, 12), MAT.black); lens.rotation.z = PI / 2; lens.position.set(-3.3, 2.3, 0); jib.add(lens);
-  const tally = new THREE.Mesh(new THREE.SphereGeometry(.035, 8, 6), M({color: 0x220000, emissive: 0xff2020, emissiveIntensity: 3})); tally.position.set(-2.75, 2.48, 0); jib.add(tally);
-  jib.traverse(o => { if (o.isMesh) o.castShadow = true; }); g.add(jib);
-  for (const [dx, dz] of [[1.35, -.6], [1.35, .6], [-.9, 1.75]]) pk.add(kx + dx, y + .45, kz + dz, PI / 2, 1, 1, pick(PEOPLE_COLS));
-  label('Live video console', 'camera jib + monitors', kx, y + 3.6, kz, 'inside', '', 'ball');
+/* the live console: a desk with the DJ decks and the lighting desk, program monitors, a camera on a tripod, a railing;
+   it faces -x (the stage). The crew (crew.js) staffs it: camera operator, DJ, lighting operator and a floor manager. */
+let CONSOLE = null;
+function liveConsole(g, y, kx, kz) {
+  const top = y + .45, dt = top + .78;
+  slab(kx - 2, kx + 2, y, top, kz - 2, kz + 2, MAT.black, g);
+  slab(kx - 1.05, kx - .45, dt - .04, dt, kz - 1.75, kz + .55, MAT.trim, g);                  // desk top, knees go under it
+  slab(kx - 1.05, kx - 1.0, top, dt - .04, kz - 1.75, kz + .55, MAT.black, g);
+  for (const z of [kz - 1.72, kz + .52]) slab(kx - 1.05, kx - .45, top, dt - .04, z - .03, z + .03, MAT.black, g);
+  const gear = new THREE.Group(); g.add(gear);
+  const glow = c => M({color: 0x101010, emissive: c, emissiveIntensity: 1, roughness: .35}), dark = M({color: 0x141414, roughness: .45, metalness: .35});
+  const box = (w, h, d, x, yy, z, mat) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, yy, z); m.castShadow = true; m.receiveShadow = true; gear.add(m); return m; };
+  const sz = kz - 1.15;
+  for (const dz of [-.3, .5]) { box(.34, .07, .32, kx - .72, dt + .035, sz + dz, dark); const jog = new THREE.Mesh(new THREE.CylinderGeometry(.11, .11, .012, 28), glow(0x2f7dff)); jog.position.set(kx - .72, dt + .077, sz + dz); gear.add(jog); }
+  box(.3, .06, .26, kx - .72, dt + .03, sz + .1, dark);                                              // mixer
+  for (let i = 0; i < 4; i++) box(.012, .004, .07, kx - .66, dt + .062, sz + .01 + i * .06, glow(0x37ff8b));
+  box(.3, .012, .22, kx - .85, dt + .006, sz - .62, dark);                                            // laptop
+  const lid = box(.012, .2, .3, kx - .98, dt + .1, sz - .62, glow(0x9fc4ff)); lid.rotation.z = .25;
+  box(.42, .06, .6, kx - .7, dt + .03, kz + .05, dark);                                               // lighting desk
+  for (let r = 0; r < 2; r++) for (let i = 0; i < 9; i++) box(.02, .004, .02, kx - .62 - r * .1, dt + .062, kz - .18 + i * .058, glow(i % 3 ? 0xffb347 : 0xff4f6d));
+  box(.03, .26, .5, kx - .97, dt + .21, kz + .05, glow(0x9b59ff));                                   // lighting screen
+  for (const z of [kz - .55, kz - 1.55]) box(.04, .3, .5, kx - 1.0, dt + .3, z, glow(0x6d9ad8));    // program monitors
+  const stool = new THREE.Group(); stool.position.set(kx - .1, top, sz);
+  for (const [r0, r1, h, yy] of [[.19, .19, .06, .49], [.025, .025, .45, .24], [.2, .22, .03, .015]]) { const c = new THREE.Mesh(new THREE.CylinderGeometry(r0, r1, h, 20), dark); c.position.y = yy; c.castShadow = true; stool.add(c); }
+  g.add(stool);
+  // the camera: fluid head on a tripod, two pan bars back towards the operator
+  const hx = kx - .9, hz = kz + 1.45, hy = top + 1.38;
+  for (let i = 0; i < 3; i++) { const a = i / 3 * PI * 2 + .4, fx = hx + Math.cos(a) * .42, fz = hz + Math.sin(a) * .42, len = Math.hypot(.42, hy - top - .05); const leg = new THREE.Mesh(new THREE.CylinderGeometry(.016, .012, len, 6), MAT.black); leg.position.set((hx + fx) / 2, (hy - .05 + top) / 2, (hz + fz) / 2); leg.lookAt(fx, top, fz); leg.rotateX(PI / 2); leg.castShadow = true; g.add(leg); }
+  const panHead = new THREE.Group(); panHead.position.set(hx, hy, hz); g.add(panHead);
+  const part = (geo, mat, x, yy, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, yy, z); m.castShadow = true; panHead.add(m); return m; };
+  part(new THREE.BoxGeometry(.44, .24, .18), MAT.black, -.12, .14, 0);
+  part(new THREE.CylinderGeometry(.07, .085, .32, 16), MAT.black, -.48, .14, 0).rotation.z = PI / 2;
+  part(new THREE.BoxGeometry(.12, .08, .1), MAT.black, .08, .3, .08);
+  part(new THREE.SphereGeometry(.03, 8, 6), M({color: 0x220000, emissive: 0xff2020, emissiveIntensity: 3}), .02, .3, -.05);
+  for (const zz of [-.11, .11]) { const bar = part(new THREE.CylinderGeometry(.012, .012, .5, 8), MAT.steel, .27, -.09, zz); bar.rotation.z = PI / 2 + Math.atan2(.17, .5); }
+  CONSOLE = {kx, kz, y, panHead};
+  label('Live console', 'camera · DJ · lights', kx, y + 3.6, kz, 'inside', '', 'ball');
   const q = 3.3, rail = (ax, az, ux, uz, len) => { for (const h of [.55, 1.02]) along(g, ax, az, ux, uz, len, .05, y + h, y + h + .05, MAT.steel, false); for (let t = 0; t <= len + .01; t += len / Math.round(len / 1.1)) along(g, ax + ux * t - ux * .025, az + uz * t - uz * .025, ux, uz, .05, .05, y, y + 1.05, MAT.steel, false); };
   rail(kx - q, kz - q, 1, 0, 2 * q); rail(kx - q, kz + q, 1, 0, 2 * q); rail(kx - q, kz - q, 0, 1, 2 * q); rail(kx + q, kz - q, 0, 1, q - .7); rail(kx + q, kz + .7, 0, 1, q - .7);
 }
@@ -1319,7 +1323,7 @@ function buildRampSpec(g, y, spec, sk, pk, lt) {
     }
   }
   for (const [hx, hz] of spec.hubs) { const hub = new THREE.Mesh(new THREE.CylinderGeometry(RW / 2, RW / 2, H, 28), deck); hub.position.set(hx, y + H / 2, hz); hub.castShadow = hub.receiveShadow = true; g.add(hub); }
-  for (const c of spec.consoles) (c.kind === 'video' ? videoPlatform : liveConsole)(g, y, c.x, c.z, pk);
+  for (const c of spec.consoles) c.kind === 'video' ? videoPlatform(g, y, c.x, c.z, pk) : liveConsole(g, y, c.x, c.z);
   label(spec.label, `${RW} m wide · ${H} m high`, (STAGE.x1 + spec.pieces[0].b[0]) / 2, top + 1.6, HC.z, 'inside', '', 'ball');
   // sofa rows offset from every runway piece, nearest rows first; a sofa is kept only if it clears the runway, the consoles,
   // the enclosed areas, the walls and every sofa already placed
@@ -1366,7 +1370,7 @@ function buildRampSpec(g, y, spec, sk, pk, lt) {
   return seats;
 }
 function buildBall(kind) {
-  clearGroup(ballGroup); dropLabels('ball'); curRamp = RAMPS[kind] || null;
+  clearGroup(ballGroup); dropLabels('ball'); curRamp = RAMPS[kind] || null; CONSOLE = null;
   const g = ballGroup, y = FL;
   let text = 'Empty hall · 40,000 sq ft';
   if (kind === 'empty') return text;
@@ -1680,11 +1684,11 @@ function setNight(on, persist = true) {
 /* labels per frame */
 const _v = new V3();
 function updateLabels() {
-  const w = viewport.clientWidth, h = viewport.clientHeight, show = $('#tLabels').checked, dims = $('#tDims').checked;
+  const w = viewport.clientWidth, h = viewport.clientHeight, show = $('#tLabels').checked, dims = $('#tDims').checked, names = $('#tNames') && $('#tNames').checked;
   const cp = camera.position, inside = inRect(cp.x, cp.z, HALL) && cp.y < FL + CH, indoors = inside || ((inRect(cp.x, cp.z, LOB) || inRect(cp.x, cp.z, FOY)) && cp.y < 7);
   const cand = [];
   for (const L of labels) {
-    let on = L.grp === 'dim' ? dims : show && L.on;
+    let on = L.grp === 'dim' ? dims : L.grp === 'names' ? names : show && L.on;
     if (on && L.grp === 'inside') on = !roofOn || inside;
     if (on && L.grp === 'main' && indoors) on = false;
     if (on) { _v.copy(L.p).project(camera); L.d = camera.position.distanceTo(L.p); on = _v.z < 1 && Math.abs(_v.x) < 1.1 && Math.abs(_v.y) < 1.1 && L.d < 420; }
@@ -1751,6 +1755,7 @@ const clock = new THREE.Clock();
 function loop() {
   const dt = Math.min(.05, clock.getDelta());
   if (show) { show.update(dt); followTick(); }
+  if (crewSys) crewSys.update(dt, crewFollow);
   if (tween) {
     tween.k = Math.min(1, tween.k + dt / tween.dur); const e = ease(tween.k);
     camera.position.lerpVectors(tween.fp, tween.tp, e); camera.position.y += Math.sin(PI * e) * tween.lift;
@@ -1800,7 +1805,7 @@ function buildUI() {
     el.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (tour) tour.saved[key] = b.dataset.v; set(b.dataset.v); });
     let v = store.get(key, def); if (!el.querySelector(`[data-v="${v}"]`)) v = def; set(v); return set;
   };
-  setBall = seg('#ballLayout', 'ball', 'reception', v => { curBall = v; $('#cap1').innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Ballroom'; $('#cap1').append(b, ' · ' + buildBall(v)); if (show) show.setActive(isRamp(v) && showPeople, RAMPS[v]); });
+  setBall = seg('#ballLayout', 'ball', 'reception', v => { curBall = v; $('#cap1').innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Ballroom'; $('#cap1').append(b, ' · ' + buildBall(v)); if (show) show.setActive(isRamp(v) && showPeople, RAMPS[v]); if (crewSys) crewSys.setConsole(showPeople ? CONSOLE : null); });
   setLawn = seg('#lawnLayout', 'lawn', 'empty', v => { curLawn = v; $('#cap2').innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Lawn'; $('#cap2').append(b, ' · ' + buildLawnLayout(v)); });
   $('#tRoof').addEventListener('change', e => { tween = null; setRoof(e.target.checked); });
   $('#tNight').addEventListener('change', e => { if (tour) tour.saved.night = e.target.checked; setNight(e.target.checked); });
@@ -1808,7 +1813,7 @@ function buildUI() {
   $('#tDims').addEventListener('change', e => { dimGroup.visible = e.target.checked; store.set('dims', e.target.checked); });
   $('#tLabels').addEventListener('change', e => store.set('labels', e.target.checked));
   $('#tPeople').checked = showPeople;
-  $('#tPeople').addEventListener('change', e => { showPeople = e.target.checked; store.set('people', showPeople); scene.traverse(o => { if (o.userData.people) o.visible = showPeople; }); crowdLOD(true); if (show) show.setActive(isRamp(curBall) && showPeople, RAMPS[curBall]); });
+  $('#tPeople').addEventListener('change', e => { showPeople = e.target.checked; store.set('people', showPeople); scene.traverse(o => { if (o.userData.people) o.visible = showPeople; }); crowdLOD(true); if (show) show.setActive(isRamp(curBall) && showPeople, RAMPS[curBall]); if (crewSys) crewSys.setConsole(showPeople ? CONSOLE : null); });
   $('#tLabels').checked = store.get('labels', false); $('#tDims').checked = store.get('dims', false); dimGroup.visible = $('#tDims').checked;
   const led = $('#ledText'); led.value = store.get('led', led.value);
   led.addEventListener('input', () => { drawLED(led.value); store.set('led', led.value); });
@@ -1828,6 +1833,121 @@ function buildUI() {
   addEventListener('hashchange', () => { const k = location.hash.slice(1); if (VIEWS[k] && k !== current) goView(k); });
 }
 
+
+/* ---------- our team and bouncers: place anyone anywhere they could really stand, each with a name ---------- */
+const TEAM_IDS = {team: {m: ['team_m0', 'team_m1'], f: ['team_f0', 'team_f1']}, bouncer: {m: ['bouncer_m0', 'bouncer_m1'], f: ['bouncer_f0']}};
+const teamGroup = new THREE.Group(); scene.add(teamGroup);
+let TEAMV = null, team = [], placing = null, crewSys = null;
+async function loadTeam() {
+  const ids = Object.values(TEAM_IDS).flatMap(o => [...o.m, ...o.f]), out = {};
+  await Promise.all(ids.map(async id => {
+    const g = await loadGLB(`models/team/${id}.glb`); g.scene.updateMatrixWorld(true); const parts = [];
+    g.scene.traverse(o => {
+      if (!o.isMesh) return; const m = o.material;
+      if (m.map && m.transparent) { m.alphaTest = .45; m.transparent = false; m.side = THREE.DoubleSide; }
+      if (/ponytail|braid|bob0|long0|short0|bun|hair/i.test(m.name)) m.color.multiplyScalar(.35);
+      parts.push({geo: o.geometry.clone().applyMatrix4(o.matrixWorld), mat: m});
+    });
+    out[id] = parts;
+  }));
+  TEAMV = out;
+}
+const hashId = s => { let h = 7; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
+function rebuildTeam(save = true) {
+  while (teamGroup.children.length) { const c = teamGroup.children.pop(); if (c.dispose) c.dispose(); }
+  dropLabels('team');
+  if (TEAMV) {
+    const by = {};
+    for (const p of team) { const ids = TEAM_IDS[p.kind][p.sex]; (by[ids[hashId(p.id) % ids.length]] ||= []).push(p); }
+    for (const [id, ps] of Object.entries(by)) for (const part of TEAMV[id] || []) {
+      const m = new THREE.InstancedMesh(part.geo, part.mat, ps.length);
+      ps.forEach((p, i) => { _o.position.set(p.x, p.y, p.z); _o.rotation.set(0, p.ry, 0); _o.scale.setScalar(1); _o.updateMatrix(); m.setMatrixAt(i, _o.matrix); });
+      m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; teamGroup.add(m);
+    }
+  }
+  for (const p of team) label(p.name || 'No name', p.kind === 'bouncer' ? 'Bouncer' : 'Raja Rani team', p.x, p.y + 2.05, p.z, 'names', 'who ' + p.kind, 'team');
+  if (save) store.set('team', team);
+  renderTeamList();
+}
+function teamMsg(t) { const h = $('#hint'); h.textContent = t; clearTimeout(teamMsg.k); teamMsg.k = setTimeout(() => { if (placing) h.textContent = 'Click where they should stand · Esc to cancel'; }, 2600); }
+function startPlacing(p) {
+  stopTour(); if (walking) exitWalk(); placing = p; viewer.classList.add('placing');
+  $('#hint').textContent = 'Click where they should stand · Esc to cancel';
+}
+function stopPlacing() { placing = null; viewer.classList.remove('placing'); $('#hint').textContent = 'Drag to rotate · scroll or pinch to zoom · right-drag to pan'; }
+const ray = new THREE.Raycaster(), _ndc = new THREE.Vector2(), _up = new V3(0, 1, 0);
+const solid = h => { let o = h.object; if (!o.visible || o.userData.people) return false; while (o) { if (o === teamGroup || o === crewSys?.group || o === show?.group) return false; if (o.visible === false) return false; o = o.parent; } return true; };
+function placeAt(cx, cy) {
+  const r = renderer.domElement.getBoundingClientRect(); _ndc.set((cx - r.left) / r.width * 2 - 1, -(cy - r.top) / r.height * 2 + 1);
+  ray.setFromCamera(_ndc, camera); ray.far = Infinity;
+  const h = ray.intersectObjects([world, ballGroup, lawnGroup, roofGroup], true).find(solid);
+  if (!h) return teamMsg('Click on a floor, the stage or the runway.');
+  const n = h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld) : _up;
+  if (n.y < .75) return teamMsg('That is a wall or the side of something. Click on a floor.');
+  const {x, z} = h.point, f = floorAt(x, z);
+  if (Math.abs(h.point.y - f) > .2) return teamMsg('People stand on the floor, the stage or the runway, not on furniture or the roof.');
+  // room to stand: nothing solid within 25 cm at knee, waist and head height
+  ray.far = .25;
+  for (const hh of [.4, 1, 1.6]) for (let k = 0; k < 8; k++) {
+    const a = k / 8 * PI * 2; ray.set(new V3(x, f + hh, z), new V3(Math.cos(a), 0, Math.sin(a)));
+    if (ray.intersectObjects([world, ballGroup, lawnGroup], true).some(solid)) { ray.far = Infinity; return teamMsg('Too close to a wall or furniture. Pick an open spot.'); }
+  }
+  ray.far = Infinity;
+  if (team.some(p => p.id !== placing.id && Math.hypot(p.x - x, p.z - z) < .5)) return teamMsg('Someone is already standing there.');
+  const ry = Math.atan2(-(camera.position.x - x), -(camera.position.z - z));
+  if (placing.id) Object.assign(team.find(p => p.id === placing.id), {x, y: f, z});
+  else {
+    const k = placing.kind, n2 = team.filter(p => p.kind === k).length + 1;
+    team.push({id: Date.now().toString(36) + Math.floor(Math.random() * 1e4), kind: k, sex: 'm', name: (k === 'bouncer' ? 'Bouncer ' : 'Team ') + n2, x, y: f, z, ry});
+  }
+  stopPlacing(); rebuildTeam();
+}
+function renderTeamList() {
+  const ul = $('#teamList'); if (!ul) return; ul.textContent = '';
+  $('#teamCount').textContent = `${team.filter(p => p.kind === 'team').length} team · ${team.filter(p => p.kind === 'bouncer').length} bouncers`;
+  for (const p of team) {
+    const li = document.createElement('li'), tag = document.createElement('span'); tag.className = 'tk ' + p.kind; tag.textContent = p.kind === 'bouncer' ? 'B' : 'T'; tag.title = p.kind === 'bouncer' ? 'Bouncer' : 'Raja Rani team';
+    const nm = document.createElement('input'); nm.value = p.name; nm.maxLength = 32; nm.setAttribute('aria-label', 'Name');
+    nm.addEventListener('change', () => { p.name = nm.value.trim(); rebuildTeam(); });
+    const sx = document.createElement('select'); sx.setAttribute('aria-label', 'Male or female');
+    for (const [v, t] of [['m', 'M'], ['f', 'F']]) { const o = document.createElement('option'); o.value = v; o.textContent = t; o.selected = p.sex === v; sx.appendChild(o); }
+    sx.addEventListener('change', () => { p.sex = sx.value; rebuildTeam(); });
+    const btn = (txt, title, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = txt; b.title = title; b.setAttribute('aria-label', title); b.addEventListener('click', fn); return b; };
+    li.append(tag, nm, sx,
+      btn('↻', 'Turn 45°', () => { p.ry += PI / 4; rebuildTeam(); }),
+      btn('✥', 'Move: click the new spot', () => startPlacing({id: p.id})),
+      btn('✕', 'Remove', () => { team = team.filter(q => q !== p); rebuildTeam(); }));
+    ul.appendChild(li);
+  }
+}
+function initTeamUI() {
+  $('#addTeam').addEventListener('click', () => startPlacing({kind: 'team'}));
+  $('#addBouncer').addEventListener('click', () => startPlacing({kind: 'bouncer'}));
+  $('#tNames').checked = store.get('names', true); $('#tNames').addEventListener('change', e => store.set('names', e.target.checked));
+  $('#teamShare').addEventListener('click', async () => {
+    const data = team.map(p => [p.kind[0], p.sex, p.name, +p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), +p.ry.toFixed(2)]);
+    const url = location.origin + location.pathname + '?team=' + encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify(data))))) + location.hash;
+    try { await navigator.clipboard.writeText(url); teamMsg('Link copied: it opens with these people in place.'); } catch { window.prompt('Copy this link', url); }
+  });
+  renderer.domElement.addEventListener('pointerdown', e => { if (placing) placing.down = {x: e.clientX, y: e.clientY}; });
+  renderer.domElement.addEventListener('pointerup', e => { if (!placing || !placing.down) return; const d = Math.hypot(e.clientX - placing.down.x, e.clientY - placing.down.y); placing.down = null; if (d < 6) placeAt(e.clientX, e.clientY); });
+  addEventListener('keydown', e => { if (e.key === 'Escape' && placing) stopPlacing(); });
+  // people from a shared link replace the list on this device
+  try {
+    const q = new URLSearchParams(location.search).get('team');
+    if (q) team = JSON.parse(decodeURIComponent(escape(atob(q)))).map(([k, sx, name, x, y, z, ry], i) => ({id: 'l' + i + hashId(name + x), kind: k === 'b' ? 'bouncer' : 'team', sex: sx === 'f' ? 'f' : 'm', name: String(name).slice(0, 32), x: +x, y: +y, z: +z, ry: +ry}));
+    else team = store.get('team', []);
+  } catch { team = store.get('team', []); }
+  rebuildTeam(!!new URLSearchParams(location.search).get('team'));
+}
+/* the camera operator keeps the nearest model on the runway in frame */
+function crewFollow() {
+  const ms = show && show.models ? show.models.filter(m => m.active) : [];
+  if (!ms.length || !CONSOLE) return null;
+  let best = null, bd = 1e9;
+  for (const m of ms) { const e = m.B.pelvis.matrixWorld.elements, d = (e[12] - CONSOLE.kx) ** 2 + (e[14] - CONSOLE.kz) ** 2; if (d < bd) { bd = d; best = {x: e[12], z: e[14]}; } }
+  return best;
+}
 /* ---------- main ---------- */
 async function main() {
   setLoad('Building the venue…');
@@ -1845,7 +1965,9 @@ async function main() {
   setLoad('Dressing the models…');
   try { show = await createRunway({FL, H: STAGE.h, cz: HC.z, ...RAMP, stageX0: STAGE.x0}); scene.add(show.group); pmgLabel = label('PMG', 'leads the walk', 0, 0, 0, 'inside', '', 'show'); }
   catch (e) { console.warn('runway', e); show = null; }
-  buildUI(); initChrome();
+  crewSys = createCrew(loadGLB); scene.add(crewSys.group);
+  try { await loadTeam(); } catch (e) { console.warn('team', e); }
+  buildUI(); initChrome(); initTeamUI();
   ENV.night = skyEnv(true); ENV.day = skyEnv(false);
   setNight(store.get('night', false));
   if (!mobile) {
@@ -1870,6 +1992,6 @@ async function main() {
   goView(VIEWS[start] ? start : 'aerial', true);
   renderer.setAnimationLoop(loop);
   loadEl.classList.add('done');
-  window.__advaita = {renderer, scene, camera, controls, get composer() { return composer; }, get show() { return show; }};   // read-only handle for the capture and performance tools
+  window.__advaita = {renderer, scene, camera, controls, get composer() { return composer; }, get show() { return show; }, get crew() { return crewSys; }, get team() { return team; }, pickDebug(cx, cy) { const r = renderer.domElement.getBoundingClientRect(); _ndc.set((cx - r.left) / r.width * 2 - 1, -(cy - r.top) / r.height * 2 + 1); ray.setFromCamera(_ndc, camera); ray.far = Infinity; return ray.intersectObjects([world, ballGroup, lawnGroup, roofGroup], true).slice(0, 4).map(h => [h.object.type, solid(h), h.point.y.toFixed(2), h.face && h.face.normal.clone().transformDirection(h.object.matrixWorld).y.toFixed(2), floorAt(h.point.x, h.point.z)].join(" ")).join(" | "); }};   // read-only handle for the capture and performance tools
 }
 main().catch(err => { console.error(err); setLoad('The 3D view could not start on this device (' + (err && err.message || 'WebGL error') + ').'); });
