@@ -10,7 +10,7 @@ import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
 import {GTAOPass} from 'three/addons/postprocessing/GTAOPass.js';
 import {ShaderPass} from 'three/addons/postprocessing/ShaderPass.js';
 import {Reflector} from 'three/addons/objects/Reflector.js';
-import {createRunway} from './runway.js';
+import {createRunway, loadGLB} from './runway.js';
 
 /* ---------- basics ---------- */
 const V3 = THREE.Vector3, PI = Math.PI;
@@ -257,7 +257,7 @@ function kit(parts, {shadow = true} = {}) {
     }
   };
 }
-function clearGroup(g) { const shared = new Set(Object.values(G)); while (g.children.length) { const c = g.children.pop(); c.traverse(o => { if (o.isInstancedMesh) o.dispose(); else if (o.geometry && !shared.has(o.geometry)) o.geometry.dispose(); }); } }
+function clearGroup(g) { const shared = new Set([...Object.values(G), ...HUMAN_GEOS]); while (g.children.length) { const c = g.children.pop(); c.traverse(o => { if (o.isInstancedMesh) o.dispose(); else if (o.geometry && !shared.has(o.geometry)) o.geometry.dispose(); }); } }
 
 /* ---------- textures ---------- */
 const TX = {}, PT = {};
@@ -1030,18 +1030,132 @@ function buildPeople() {
 /* ================= LAYOUTS ================= */
 const SARI_COLS = ['#b3264a', '#0f6e6a', '#d08a1e', '#7a2c8c', '#c2385a', '#1f5fa8', '#e2b23c', '#2e8b57', '#d4567a', '#8c1c2c'], SKIN = ['#ffffff', '#ecd6c2', '#d9b89c', '#f5e6d6'];
 let showPeople = store.get('people', true);
-/* a crowd: standing men and women, plus people seated on chairs and sofas */
+/* a crowd of realistic people (MakeHuman bodies, 16 seated and 8 standing bases, instanced): each base has a near and a far
+   level of detail chosen by distance from the camera, clothes are tinted per person, heads move a little */
+const HUMAN_GEOS = new Set(), CROWDS = [], crowdTime = {value: 0};
+let HUMANS = null;
+async function loadHumans() {
+  const ids = {seated: ['af0', 'af1', 'af2', 'af3', 'af4', 'af5', 'af6', 'af7', 'am0', 'am1', 'am2', 'am3', 'am4', 'am5', 'am6', 'am7'], standing: ['af0', 'af1', 'af3', 'af4', 'am0', 'am1', 'am2', 'am5']};
+  const out = {seated: [], standing: []};
+  await Promise.all(Object.entries(ids).flatMap(([k, list]) => list.map(async (id, i) => {
+    const g = await loadGLB(`models/${k === 'seated' ? 'aud' : 'stand'}/${id}.glb`);
+    const v = {female: id[1] === 'f', near: [], far: []};
+    let top = 0;
+    g.scene.updateMatrixWorld(true);
+    g.scene.traverse(o => { if (o.isMesh) { o.geometry.computeBoundingBox(); top = Math.max(top, o.geometry.boundingBox.max.y); } });
+    // seated bases: put the feet on the floor (sofa and chair seats are 0.49 m high)
+    let low = 9; g.scene.traverse(o => { if (o.isMesh) low = Math.min(low, o.geometry.boundingBox.min.y); });
+    const lift = k === 'seated' ? -.47 - low : 0; top += lift;
+    const neckY = top - .27, shaded = new Map();
+    g.scene.traverse(o => {
+      if (!o.isMesh) return;
+      let n = o, name = ''; while (n && !/^(skin|cloth)/.test(name = n.name || '')) n = n.parent;
+      const cloth = name.startsWith('cloth'), far = name.includes('_far');
+      const geo = o.geometry.clone().applyMatrix4(o.matrixWorld); geo.translate(0, lift, 0); HUMAN_GEOS.add(geo);
+      let m = o.material;
+      if (!shaded.has(m)) {
+        if (m.map && m.transparent) { m.alphaTest = .45; m.transparent = false; m.side = THREE.DoubleSide; }
+        if (/ponytail|braid|bob0|long0|short0|bun|hair/i.test(m.name)) m.color.multiplyScalar(.35);
+        m.roughness = cloth ? .7 : .6;
+        if (!cloth && k === 'seated') m.onBeforeCompile = sh => {
+          sh.uniforms.uT = crowdTime;
+          sh.vertexShader = 'uniform float uT;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+            float hw = smoothstep(${neckY.toFixed(3)}, ${(neckY + .07).toFixed(3)}, transformed.y);
+            #ifdef USE_INSTANCING
+            float ph = float(gl_InstanceID) * 1.7;
+            #else
+            float ph = 0.;
+            #endif
+            float ya = sin(uT * .5 + ph) * .09 * hw, pa = sin(uT * .31 + ph * 1.3) * .04 * hw;
+            vec3 q = transformed - vec3(0., ${neckY.toFixed(3)}, 0.);
+            q = vec3(q.x * cos(ya) - q.z * sin(ya), q.y, q.x * sin(ya) + q.z * cos(ya));
+            q = vec3(q.x, q.y * cos(pa) - q.z * sin(pa), q.y * sin(pa) + q.z * cos(pa));
+            transformed = q + vec3(0., ${neckY.toFixed(3)}, 0.);`);
+        };
+        shaded.set(m, m);
+      }
+      (far ? v.far : v.near).push({geo, mat: m, cloth});
+    });
+    v.far = [mergeFar(v.far)];
+    out[k][i] = v;
+  })));
+  HUMANS = out;
+}
+/* far people: one mesh per base (skin, hair and clothes merged, coloured per vertex; only the clothes take the per-person tint) */
+const _avgCanvas = document.createElement('canvas'); _avgCanvas.width = _avgCanvas.height = 4;
+function avgColour(mat) {
+  const c = mat.color.clone();
+  if (mat.map && mat.map.image) { try { const g = _avgCanvas.getContext('2d', {willReadFrequently: true}); g.clearRect(0, 0, 4, 4); g.drawImage(mat.map.image, 0, 0, 4, 4); const d = g.getImageData(0, 0, 4, 4).data; let r = 0, gg = 0, b = 0, n = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 128) { r += d[i]; gg += d[i + 1]; b += d[i + 2]; n++; } if (n) c.multiply(new THREE.Color().setRGB(r / n / 255, gg / n / 255, b / n / 255, THREE.SRGBColorSpace)); } catch {} }
+  return c;
+}
+const FAR_MAT = M({vertexColors: true, roughness: .7});
+FAR_MAT.onBeforeCompile = sh => {
+  sh.vertexShader = 'attribute float tint;\n' + sh.vertexShader.replace('#include <color_vertex>', `vColor = vec3(1.0);
+    #ifdef USE_COLOR
+    vColor *= color;
+    #endif
+    #ifdef USE_INSTANCING_COLOR
+    vColor = mix(vColor, vColor * instanceColor, tint);
+    #endif`);
+};
+function mergeFar(parts) {
+  const geos = parts.map(p => {
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', p.geo.attributes.position); g.setAttribute('normal', p.geo.attributes.normal); if (p.geo.index) g.setIndex(p.geo.index);
+    const n = g.attributes.position.count, col = avgColour(p.mat), ca = new Float32Array(n * 3), ta = new Float32Array(n).fill(p.cloth ? 1 : 0);
+    for (let i = 0; i < n; i++) { ca[i * 3] = col.r; ca[i * 3 + 1] = col.g; ca[i * 3 + 2] = col.b; }
+    g.setAttribute('color', new THREE.BufferAttribute(ca, 3)); g.setAttribute('tint', new THREE.BufferAttribute(ta, 1));
+    return g.index ? g.toNonIndexed() : g;
+  });
+  const geo = mergeGeometries(geos); HUMAN_GEOS.add(geo);
+  return {geo, mat: FAR_MAT, cloth: true};
+}
 function personKit() {
-  const man = kit([[G.personBody, MAT.person, true]]), woman = kit([[G.womanBody, MAT.person, true], [G.womanHair, MAT.hair]]), sit = kit([[G.sitBody, MAT.person, true]]);
-  const head = kit([[G.personHead, MAT.skin, true], [G.personHair, MAT.hair]]);
+  const list = [];
+  const variant = (k, female) => { const vs = HUMANS[k].map((v, i) => [v, i]).filter(([v]) => female == null || v.female === female); return pick(vs)[1]; };
   return {
-    add(x, y, z, ry, s = 1, sy = s, col) {
-      if (R() < .5) { woman.add(x, y, z, ry, s * .95, sy * .93, pick(SARI_COLS)); head.add(x, y, z, ry, s * .95, sy * .93, pick(SKIN)); }
-      else { man.add(x, y, z, ry, s, sy, col); head.add(x, y, z, ry, s, sy, pick(SKIN)); }
-    },
-    sit(x, y, z, ry) { const s = rr(.94, 1.03), a = ry + rr(-.1, .1), bx = Math.sin(a) * .06, bz = Math.cos(a) * .06; sit.add(x, y, z, a, s, 1, pick(R() < .5 ? SARI_COLS : PEOPLE_COLS)); head.add(x + bx, y - .78, z + bz, a + rr(-.35, .35), s, 1, pick(SKIN)); },
-    build(g) { const ms = [man, woman, sit, head].flatMap(k => k.build(g)); ms.forEach(m => { m.userData.people = true; m.visible = showPeople; }); return ms; }
+    add(x, y, z, ry, s = 1, sy = s, col) { const f = R() < .5; list.push({x, y, z, ry, s: s * rr(.97, 1.03), k: 'standing', v: variant('standing', f), col: f ? pick(SARI_COLS) : col || pick(PEOPLE_COLS)}); },
+    sit(x, y, z, ry) { const f = R() < .5; list.push({x, y, z, ry: ry + rr(-.1, .1), s: rr(.95, 1.03), k: 'seated', v: variant('seated', f), col: pick(f ? SARI_COLS : PEOPLE_COLS)}); },
+    build(g) {
+      if (!list.length || !HUMANS) return [];
+      const ms = [], groups = new Map();
+      for (const p of list) { const key = p.k + p.v; if (!groups.has(key)) groups.set(key, []); groups.get(key).push(p); }
+      const crowd = {groups: []};
+      for (const [key, ps] of groups) {
+        const v = HUMANS[ps[0].k][ps[0].v], entry = {ps, near: [], far: []};
+        for (const lod of ['near', 'far']) for (const part of v[lod]) {
+          const m = new THREE.InstancedMesh(part.geo, part.mat, ps.length); m.count = 0;
+          m.castShadow = lod === 'near'; m.receiveShadow = true; m.userData.people = true; m.visible = showPeople; m.frustumCulled = false;
+          if (part.cloth) { ps.forEach((p, i) => m.setColorAt(i, _c.set(p.col))); m.instanceColor.needsUpdate = true; }
+          m.userData.cloth = part.cloth; g.add(m); ms.push(m); entry[lod].push(m);
+        }
+        crowd.groups.push(entry);
+      }
+      CROWDS.push(crowd); crowdLOD(true);
+      return ms;
+    }
   };
+}
+/* near people get the detailed bodies, the rest the light ones; re-sorted when the camera moves */
+const _lodAt = new THREE.Vector3(1e9, 0, 0);
+function crowdLOD(force) {
+  const cp = camera.position;
+  if (!force && cp.distanceToSquared(_lodAt) < 4) return;
+  _lodAt.copy(cp);
+  for (let c = CROWDS.length - 1; c >= 0; c--) {
+    const crowd = CROWDS[c];
+    if (!crowd.groups.some(e => e.near.concat(e.far).some(m => m.parent))) { CROWDS.splice(c, 1); continue; }
+    for (const e of crowd.groups) {
+      let n = 0, f = 0;
+      for (const p of e.ps) {
+        _o.position.set(p.x, p.y, p.z); _o.rotation.set(0, p.ry, 0); _o.scale.setScalar(p.s); _o.updateMatrix();
+        const near = (p.x - cp.x) ** 2 + (p.y - cp.y) ** 2 + (p.z - cp.z) ** 2 < 20 * 20;
+        const tgt = near ? e.near : e.far, i = near ? n++ : f++;
+        for (const m of tgt) { m.setMatrixAt(i, _o.matrix); if (m.userData.cloth) m.setColorAt(i, _c.set(p.col)); }
+      }
+      for (const m of e.near) { m.count = n; m.visible = showPeople && n > 0; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
+      for (const m of e.far) { m.count = f; m.visible = showPeople && f > 0; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
+    }
+  }
 }
 function seatChair(pk, x, y, z, ry, p = .4) { if (R() < p) pk.sit(x, y + .5, z, ry); }
 function seatSofa(pk, x, y, z, ry, p = .35) { for (const lx of [-.62, 0, .62]) if (R() < p) pk.sit(x + lx * Math.cos(ry) - .02 * Math.sin(ry), y + .49, z - lx * Math.sin(ry) - .02 * Math.cos(ry), ry); }
@@ -1522,6 +1636,7 @@ function loop() {
     if (tween.k >= 1) { tween = null; if (tour) tourArrive(); }
   } else if (tour) tourTick(dt);
   if (walking) walkStep(dt); else { controls.update(); if (camera.position.y < .6) camera.position.y = .6; }
+  crowdTime.value += dt; if (CROWDS.length) crowdLOD(false);
   moveCars(dt); render(); updateLabels(); watchPerf(dt);
 }
 
@@ -1571,7 +1686,7 @@ function buildUI() {
   $('#tDims').addEventListener('change', e => { dimGroup.visible = e.target.checked; store.set('dims', e.target.checked); });
   $('#tLabels').addEventListener('change', e => store.set('labels', e.target.checked));
   $('#tPeople').checked = showPeople;
-  $('#tPeople').addEventListener('change', e => { showPeople = e.target.checked; store.set('people', showPeople); scene.traverse(o => { if (o.userData.people) o.visible = showPeople; }); if (show) show.setActive(curBall === 'ramp' && showPeople); });
+  $('#tPeople').addEventListener('change', e => { showPeople = e.target.checked; store.set('people', showPeople); scene.traverse(o => { if (o.userData.people) o.visible = showPeople; }); crowdLOD(true); if (show) show.setActive(curBall === 'ramp' && showPeople); });
   $('#tLabels').checked = store.get('labels', false); $('#tDims').checked = store.get('dims', false); dimGroup.visible = $('#tDims').checked;
   const led = $('#ledText'); led.value = store.get('led', led.value);
   led.addEventListener('input', () => { drawLED(led.value); store.set('led', led.value); });
@@ -1600,6 +1715,7 @@ async function main() {
   setLoad('Loading surface textures…'); await Promise.race([loadPhotos(), new Promise(r => setTimeout(r, 12000))]);
   setLoad('Building the venue…');
   makeTextures(); makeMaterials(); makeGeometry();
+  setLoad('Loading the guests…'); try { await loadHumans(); } catch (e) { console.warn('humans', e); }
   MAT.led.map = ledTex; drawLED($('#ledText').value);
   buildGround(); buildWalls(); buildBallroomShell(); buildBallroomInterior(); buildLobby(); buildEntrance(); buildAncillary();
   buildLandscape(); buildCars(); buildPeople(); buildDims();

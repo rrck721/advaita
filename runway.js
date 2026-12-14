@@ -4,6 +4,8 @@
    with two-bone IK, pelvis height comes from leg length (the natural rise and fall of a walk), and the
    pallu, front pleats and dupattas are verlet cloth that collides with the body. */
 import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {DRACOLoader} from 'three/addons/loaders/DRACOLoader.js';
 
 const V3 = THREE.Vector3, PI = Math.PI;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x)), lerp = (a, b, t) => a + (b - a) * t;
@@ -53,32 +55,10 @@ function buildTextures(img) {
     for (const x of [0, w]) { g.beginPath(); g.ellipse(x, 0, w * .09, h * .3, 0, 0, PI * 2); g.stroke(); }
     g.fillStyle = '#caa055'; g.fillRect(0, h - 10, w, 10);
   });
+  T.blouseSilk = canvasTex(512, 512, (g, w, h) => { sheen(g, w, h, '#a8101a', 80); for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) flower(g, (c + (r % 2) * .5) * w / 8, 30 + r * 64, 9, 'rgba(226,190,120,.92)'); });
   T.zari = img.pallu ? new THREE.Texture(img.pallu) : null;
   if (T.zari) { T.zari.colorSpace = THREE.SRGBColorSpace; T.zari.anisotropy = 8; T.zari.wrapS = T.zari.wrapT = THREE.RepeatWrapping; T.zari.needsUpdate = true; }
   return T;
-}
-/* a head texture: skin, soft features or a photographed face, mapped from the front */
-function headTex(skin, face, hair) {
-  return canvasTex(512, 512, (g, w, h) => {
-    g.fillStyle = skin; g.fillRect(0, 0, w, h);
-    if (face) {
-      const bg = g.createLinearGradient(0, 0, 0, h); bg.addColorStop(0, hair); bg.addColorStop(.52, hair); bg.addColorStop(.62, skin); g.fillStyle = bg; g.fillRect(0, 0, w, h);
-      const c = document.createElement('canvas'); c.width = w; c.height = h; const f = c.getContext('2d');
-      f.drawImage(face, 0, 0, w, h);
-      const d = f.getImageData(0, 0, w, h), px = d.data;     // the studio white around her head becomes see-through
-      for (let i = 0; i < px.length; i += 4) { const m = Math.min(px[i], px[i + 1], px[i + 2]); px[i + 3] = 255 * clamp((242 - m) / 30, 0, 1); }
-      f.putImageData(d, 0, 0);
-      f.globalCompositeOperation = 'destination-in';
-      const gr = f.createRadialGradient(w * .5, h * .5, w * .36, w * .5, h * .5, w * .5); gr.addColorStop(0, '#000'); gr.addColorStop(1, 'rgba(0,0,0,0)');
-      f.setTransform(1, 0, 0, 1.15, 0, -h * .075); f.fillStyle = gr; f.fillRect(0, 0, w, h * 1.2);
-      g.drawImage(c, 0, 0);
-    } else {
-      g.fillStyle = 'rgba(40,20,15,.55)'; for (const x of [.36, .64]) { g.beginPath(); g.ellipse(w * x, h * .47, w * .045, h * .016, 0, 0, PI * 2); g.fill(); }
-      g.fillStyle = hair; for (const x of [.35, .65]) { g.beginPath(); g.ellipse(w * x, h * .425, w * .065, h * .011, x < .5 ? .1 : -.1, 0, PI * 2); g.fill(); }
-      g.fillStyle = 'rgba(120,40,40,.35)'; g.beginPath(); g.ellipse(w * .5, h * .74, w * .07, h * .018, 0, 0, PI * 2); g.fill();
-      g.fillStyle = 'rgba(0,0,0,.07)'; g.beginPath(); g.ellipse(w * .5, h * .63, w * .03, h * .05, 0, 0, PI * 2); g.fill();
-    }
-  }, false);
 }
 function fabricTex(base, gold = '#d6b064', {dots = true, hem = 0, w = 512, h = 512} = {}) {
   return canvasTex(w, h, (g) => {
@@ -88,25 +68,12 @@ function fabricTex(base, gold = '#d6b064', {dots = true, hem = 0, w = 512, h = 5
   });
 }
 
-/* ---------------- geometry helpers ---------------- */
-const lathe = (pts, seg = 20, zs = 1, phiStart = 0, phiLen = PI * 2) => { const g = new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), seg, phiStart, phiLen); if (zs !== 1) g.scale(1, 1, zs); return g; };
-function headGeo(rx, ry, rz) {
-  const g = new THREE.SphereGeometry(1, 28, 20); g.scale(rx, ry, rz);
-  const p = g.attributes.position, uv = g.attributes.uv, W = rx * 3.0, Hh = W * 1.11, top = ry + Hh * .055;
-  for (let i = 0; i < p.count; i++) uv.setXY(i, .5 + p.getX(i) / W, 1 - (top - p.getY(i)) / Hh);
-  return g;
-}
-function hairGeo(rx, ry, rz, front = .62, k = 1.07) {
-  const g = new THREE.SphereGeometry(1, 24, 16); g.scale(rx * k, ry * k, rz * k);
-  const p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i); if (z > 0 && y < ry * front * Math.sqrt(z / (rz * k))) { p.setXYZ(i, x * .7, y * .7, z * .7); } }
-  g.computeVertexNormals(); return g;
-}
+/* ---------------- rig helpers ---------------- */
 const m4 = new THREE.Matrix4(), tx = new V3(), ty = new V3(), tz = new V3();
-/* place a limb that hangs along -Y from `top` towards `bot`, with its front facing `fwd` */
-function orient(o, top, bot, fwd) {
-  ty.subVectors(top, bot).normalize(); tz.copy(fwd).addScaledVector(ty, -fwd.dot(ty)); if (tz.lengthSq() < 1e-6) tz.set(0, 0, 1); tz.normalize(); tx.crossVectors(ty, tz);
-  m4.makeBasis(tx, ty, tz); o.position.copy(top); o.quaternion.setFromRotationMatrix(m4);
+/* the rotation whose +Y points along dir and whose +Z faces fwd */
+function frameQ(dir, fwd, out) {
+  ty.copy(dir).normalize(); tz.copy(fwd).addScaledVector(ty, -fwd.dot(ty)); if (tz.lengthSq() < 1e-6) tz.set(0, 0, 1); tz.normalize(); tx.crossVectors(ty, tz);
+  m4.makeBasis(tx, ty, tz); return out.setFromRotationMatrix(m4);
 }
 /* two-bone IK: returns the middle joint for root a, target b, lengths l1 l2, bending towards pole */
 function ik(a, b, l1, l2, pole, out) {
@@ -168,19 +135,22 @@ class Cloth {
 
 /* ---------------- the cast ---------------- */
 const CAST = [
-  {id: 'pmg', name: 'PMG', kind: 'nauvari', side: 1, S: 1.0, skin: '#cf8c66'},
-  {kind: 'lehenga', side: -1, S: 1.03, skin: '#e0a57f', blouse: '#c9a227', skirt: '#b0174f', dupatta: '#e8c66a', hair: '#120c0a'},
-  {kind: 'sherwani', side: 1, S: 1.1, skin: '#c98d68', coat: '#efe3c8', legs: '#f4efe4', shoe: '#8a6a3a', stole: '#7a1c2c'},
-  {kind: 'gown', side: -1, S: 1.04, skin: '#e8b493', gown: '#1f3f8f', hair: '#2a1a12'},
-  {kind: 'suit', side: 1, S: 1.11, skin: '#b9805e', coat: '#161616', legs: '#121212', shoe: '#0b0b0b'},
-  {kind: 'lehenga', side: -1, S: 1.02, skin: '#d99a74', blouse: '#efe8dc', skirt: '#f2ece2', dupatta: '#d9a441', hair: '#140d0b'},
-  {kind: 'sherwani', side: 1, S: 1.09, skin: '#d29a74', coat: '#6e1420', legs: '#efe7d8', shoe: '#c9a25a'},
-  {kind: 'lehenga', side: -1, S: 1.03, skin: '#c98763', blouse: '#0f6e6a', skirt: '#0f6e6a', dupatta: '#d4a64a', hair: '#0f0a08'}
+  {id: 'pmg', name: 'PMG', kind: 'nauvari', side: 1},
+  {id: 'w1', kind: 'lehenga', side: -1, cols: ['#c9a227', '#b0174f'], dupatta: '#e8c66a'},
+  {id: 'm1', kind: 'sherwani', side: 1, cols: ['#efe3c8', '#f4efe4'], stole: '#7a1c2c'},
+  {id: 'w2', kind: 'gown', side: -1, cols: ['#1f3f8f']},
+  {id: 'm2', kind: 'suit', side: 1, cols: ['#161616', '#121212']},
+  {id: 'w3', kind: 'lehenga', side: -1, cols: ['#efe8dc', '#f2ece2'], dupatta: '#d9a441'},
+  {id: 'm3', kind: 'sherwani', side: 1, cols: ['#6e1420', '#efe7d8']},
+  {id: 'w4', kind: 'lehenga', side: -1, cols: ['#0f6e6a', '#0f6e6a'], dupatta: '#d4a64a'}
 ];
+const gltfLoader = new GLTFLoader(), draco = new DRACOLoader();
+draco.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/'); gltfLoader.setDRACOLoader(draco);
+export const loadGLB = url => gltfLoader.loadAsync(url);
 
 export async function createRunway(opts) {
   const {FL, H, cz, split, ah, armLen, stageX0} = opts;
-  const [buti, pallu, face] = await Promise.all(['tex/pmg/buti.webp', 'tex/pmg/pallu.webp', 'tex/pmg/face.webp'].map(loadImg));
+  const [buti, pallu] = await Promise.all(['tex/pmg/buti.webp', 'tex/pmg/pallu.webp'].map(loadImg));
   const TX = buildTextures({buti: buti && keyButi(buti), pallu});
   const group = new THREE.Group(); group.visible = false;
   const ux = Math.cos(ah), uzA = Math.sin(ah), TOP = FL + H;
@@ -210,169 +180,92 @@ export async function createRunway(opts) {
   }
   const ROUTES = {1: route(1), [-1]: route(-1)};
 
-  /* ---- build one model ---- */
-  function makeModel(def) {
-    const S = def.S, man = def.kind === 'sherwani' || def.kind === 'suit', mats = [];
-    const MAT = o => { const m = new THREE.MeshStandardMaterial(o); mats.push(m); return m; };
-    const skin = MAT({color: def.skin, roughness: .55}), gold = MAT({color: 0xc9a050, metalness: .85, roughness: .32}), hairM = MAT({color: def.hair || '#140d0a', roughness: .42});
-    const root = new THREE.Group(), add = (parent, geo, mat, cast = true) => { const m = new THREE.Mesh(geo, mat); m.castShadow = cast; m.receiveShadow = true; parent.add(m); return m; };
-    const P = {S, man, l1: (man ? .45 : .405) * S, l2: (man ? .43 : .385) * S, ah: .065 * S, hipW: (man ? .095 : .085) * S, ball: (man ? .15 : .13) * S, heel: .05 * S,
-      v0: man ? 1.28 : 1.12, L: man ? .74 : .64, track: man ? .085 : -.012, stance: man ? .12 : .07, hipRoll: man ? .035 : .095, hipSway: man ? .014 : .032, armSwing: man ? .24 : .15, out: man ? .1 : 0, ua: .27 * S * (man ? 1.06 : 1), fa: .24 * S * (man ? 1.06 : 1), shW: (man ? .2 : .158) * S};
-    const pelvis = new THREE.Group(), spine = new THREE.Group(), neck = new THREE.Group(), head = new THREE.Group();
-    root.add(pelvis); pelvis.add(spine); spine.add(neck); neck.add(head);
-    spine.position.set(0, .12 * S, 0); neck.position.set(0, .385 * S, -.005 * S); head.position.set(0, .058 * S, .014 * S);
-    const sc = (g) => g.scale(S, S, S);
-    const legMats = {}, cloths = [];
-    let skirt = null;
-
-    // ----- head, hair -----
-    const hx = .074, hy = .11, hz = .09;
-    const hT = headTex(def.skin, def.id === 'pmg' ? face : null, def.hair || '#140d0a');
-    add(head, sc(headGeo(hx, hy, hz)), MAT({map: hT, roughness: .55})).position.y = .1 * S;
-    add(neck, sc(new THREE.CylinderGeometry(.037, .043, .1, 12)), skin).position.y = .03 * S;
-    const hairG = add(head, sc(hairGeo(hx, hy, hz, man ? .7 : def.id === 'pmg' ? .9 : .62, man ? 1.05 : def.id === 'pmg' ? 1.03 : 1.07)), hairM); hairG.position.y = .1 * S;
-    if (!man) {
-      const bun = add(head, sc(new THREE.SphereGeometry(.058, 14, 10)), hairM); bun.position.set(0, .04 * S, -.095 * S); bun.scale.set(1.15, .9, .85);
-      if (def.id === 'pmg') {
-        const gajra = add(head, sc(new THREE.TorusGeometry(.056, .014, 6, 18)), MAT({color: 0xf4f0e6, roughness: .8})); gajra.position.set(0, .045 * S, -.1 * S); gajra.rotation.set(.2, 0, 0);
-        const rose = MAT({color: 0xd9558a, roughness: .7});
-        for (const [x, y, z] of [[.05, .08, -.09], [.062, .045, -.075], [.058, .01, -.085]]) add(head, sc(new THREE.SphereGeometry(.022, 10, 8)), rose).position.set(x * S, y * S, z * S);
+  /* ---- characters: rigged MakeHuman bodies with fitted garments (models/<id>.glb), driven bone by bone ---- */
+  function garmentMaterial(n, def) {
+    const silk = (map, rough = .42, sheenC = '#ffffff') => new THREE.MeshPhysicalMaterial({map, roughness: rough, sheen: .7, sheenRoughness: .35, sheenColor: new THREE.Color(sheenC), side: THREE.DoubleSide});
+    const c = def.cols || [];
+    switch (n) {
+      case 'G_blouse': return silk(TX.blouseSilk, .45, '#ff8a7a');
+      case 'G_nauvari': return silk(TX.nauvari, .38, '#cfe7a0');
+      case 'G_choli': return silk(fabricTex(c[0], '#f0d080'), .42);
+      case 'G_skirt': { const t = fabricTex(c[1] || c[0], '#e0be6c', {hem: .1}); t.repeat.set(5, 1); return silk(t, .45); }
+      case 'G_gown': { const t = fabricTex(c[0], '#c9d4ff'); t.repeat.set(3, 2); const m = silk(t, .3, '#9fb6ff'); m.metalness = .12; return m; }
+      case 'G_coat': return new THREE.MeshStandardMaterial({map: fabricTex(c[0], def.kind === 'sherwani' ? '#d8b56a' : '#2a2a2a', {dots: def.kind === 'sherwani'}), roughness: def.kind === 'suit' ? .7 : .55, side: THREE.DoubleSide});
+      case 'G_pants': case 'G_top': return new THREE.MeshStandardMaterial({map: fabricTex(c[1] || c[0], '#e8d8b0', {dots: false}), roughness: .65, side: THREE.DoubleSide});
+    }
+    return null;
+  }
+  const XAX = new V3(1, 0, 0), ZF = new V3(0, 0, 1);
+  function makeModel(def, gltf) {
+    const root = gltf.scene, B = {}, mats = [], meshes = [];
+    root.traverse(o => { if (o.isBone) B[o.name] = o; });
+    root.traverse(o => {
+      if (!o.isMesh) return;
+      o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; meshes.push(o);
+      const nm = o.material.name || ''; o.userData.mname = nm;
+      let m = garmentMaterial(nm.replace(/\.\d+$/, ''), def);
+      if (!m) {
+        m = o.material;
+        if (/ponytail|braid|bob0|long0|short0|bun/i.test(nm)) { m.color.set(/bun/i.test(nm) ? 0x15100d : 0x3a2a22); m.alphaTest = .45; m.transparent = false; m.side = THREE.DoubleSide; m.roughness = .5; m.depthWrite = true; }
+        else if (/eyelash|eyebrow/i.test(nm)) { m.alphaTest = .3; m.transparent = false; m.side = THREE.DoubleSide; }
+        else if (/^gold/.test(nm)) { m.metalness = 1; m.roughness = .28; m.color.set(0xd9a441); }
+        else if (/skin/i.test(nm)) { m.roughness = .58; }
+        else if (/shoes/i.test(nm)) { m.roughness = .45; }
       }
-      for (const sd of [1, -1]) { const j = add(head, sc(new THREE.CylinderGeometry(.003, .011, .022, 10)), gold, false); j.position.set(sd * .071 * S, .03 * S, -.004 * S); }
-    }
-
-    // ----- torso -----
-    if (def.kind === 'nauvari' || def.kind === 'lehenga') {
-      const bl = def.kind === 'nauvari' ? MAT({map: TX.blouse, roughness: .5, color: 0xffffff}) : MAT({map: fabricTex(def.blouse, '#e8c878'), roughness: .5});
-      add(spine, sc(lathe([[.118, -.02], [.122, .05], [.126, .1]], 20, .78)), skin);
-      add(spine, sc(lathe([[.126, .09], [.142, .15], [.152, .2], [.148, .26], [.142, .31], [.125, .355], [.075, .385], [.05, .39]], 24, .78)), bl);
-      legMats.sleeve = bl;
-    } else if (def.kind === 'gown') {
-      const gm = MAT({map: fabricTex(def.gown, '#c9d4ff'), roughness: .35, metalness: .25});
-      add(spine, sc(lathe([[.13, -.02], [.142, .15], [.153, .21], [.148, .26], [.142, .31], [.122, .35]], 24, .78)), gm);
-      add(spine, sc(lathe([[.12, .34], [.08, .39], [.05, .395]], 18, .78)), skin);
-      legMats.gown = gm;
-    } else {
-      const coat = MAT({map: fabricTex(def.coat, def.kind === 'sherwani' ? '#d8b56a' : '#2a2a2a', {dots: def.kind === 'sherwani'}), roughness: def.kind === 'suit' ? .6 : .5});
-      add(spine, sc(lathe([[.15, -.04], [.158, .1], [.178, .22], [.18, .3], [.16, .36], [.09, .4], [.05, .405]], 24, .72)), coat);
-      add(spine, sc(new THREE.CylinderGeometry(.052, .056, .05, 14)), coat).position.y = .405 * S;
-      const bt = MAT({color: def.kind === 'suit' ? 0x2b2b2b : 0xd4af37, metalness: .8, roughness: .3});
-      for (let i = 0; i < 6; i++) add(spine, sc(new THREE.SphereGeometry(.009, 8, 6)), bt, false).position.set(0, (.38 - i * .075) * S, (.132 - (i > 3 ? .01 : 0)) * S);
-      legMats.coat = coat;
-    }
-    // jewellery
-    if (!man) {
-      const n1 = add(spine, sc(new THREE.TorusGeometry(.062, .007, 6, 22)), gold, false); n1.position.set(0, .365 * S, .012 * S); n1.rotation.x = PI / 2 - .75;
-      const n2 = add(spine, sc(new THREE.TorusGeometry(.1, .007, 6, 26)), gold, false); n2.position.set(0, .3 * S, .05 * S); n2.rotation.x = PI / 2 - 1.05;
-      if (def.id === 'pmg') { const n3 = add(spine, sc(new THREE.TorusGeometry(.13, .006, 6, 28)), gold, false); n3.position.set(0, .26 * S, .06 * S); n3.rotation.x = PI / 2 - 1.2; }
-    }
-
-    // ----- pelvis / lower garment -----
-    if (def.kind === 'nauvari') {
-      const nv = MAT({map: TX.nauvari, roughness: .38, metalness: .05});
-      add(pelvis, sc(lathe([[.12, -.14], [.165, -.08], [.18, 0], [.168, .07], [.13, .135]], 22, .86)), nv);
-      const belt = add(pelvis, sc(new THREE.TorusGeometry(.132, .012, 6, 28)), gold, false); belt.position.y = .125 * S; belt.rotation.x = PI / 2; belt.scale.set(1, .86, 1);
-      legMats.thigh = nv; legMats.shin = nv;
-    } else if (def.kind === 'lehenga' || def.kind === 'gown') {
-      const sk = def.kind === 'gown' ? legMats.gown : MAT({map: fabricTex(def.skirt, '#e0be6c', {hem: .12}), roughness: .45, side: THREE.DoubleSide});
-      if (def.kind === 'gown') sk.side = THREE.DoubleSide;
-      skirt = new THREE.Group(); skirt.position.y = .13 * S; pelvis.add(skirt);
-      add(skirt, sc(lathe([[.13, 0], [.17, -.1], [.22, -.3], [.31, -.55], [.43, -.82], [.47, -.93]], 32, .92)), sk);
-      legMats.thigh = legMats.shin = MAT({color: def.skin, roughness: .6});
-    } else {
-      const lg = MAT({map: fabricTex(def.legs, '#e8d8b0', {dots: false}), roughness: .6});
-      add(pelvis, sc(lathe([[.13, -.12], [.16, -.06], [.165, 0], [.155, .08], [.15, .13]], 22, .76)), def.kind === 'suit' ? legMats.coat : lg);
-      if (def.kind === 'sherwani') {
-        skirt = new THREE.Group(); skirt.position.y = .02 * S; pelvis.add(skirt);
-        const flap = legMats.coat.clone(); flap.side = THREE.DoubleSide; mats.push(flap);
-        add(skirt, sc(lathe([[.17, 0], [.19, -.12], [.215, -.3], [.245, -.5]], 28, .8, .5, PI * 2 - 1)), flap);
-      } else add(pelvis, sc(lathe([[.165, -.06], [.17, -.1]], 22, .76)), legMats.coat);
-      legMats.thigh = legMats.shin = lg;
-    }
-
-    // ----- legs: built hanging along -Y from the joint -----
-    const legs = [1, -1].map(side => {
-      const g = {side};
-      if (def.kind === 'nauvari') {
-        g.thigh = add(root, sc(lathe([[.1, .02], [.106, -.05], [.1, -.2], [.086, -.405]], 16)), legMats.thigh);
-        g.shin = new THREE.Group(); root.add(g.shin);
-        add(g.shin, sc(lathe([[.088, .02], [.082, -.12], [.074, -.25]], 16)), legMats.shin);
-        add(g.shin, sc(lathe([[.075, -.24], [.072, -.31], [.05, -.315]], 16)), MAT({map: TX.zari, color: 0xffffff, roughness: .45, metalness: .3}));
-        add(g.shin, sc(new THREE.CylinderGeometry(.034, .03, .1, 10)), skin).position.y = -.33 * S;
-        const ank = add(g.shin, sc(new THREE.TorusGeometry(.04, .016, 8, 16)), gold, false); ank.position.y = -.345 * S; ank.rotation.x = PI / 2;
-      } else {
-        const r = man ? [.078, .07, .058, .05] : [.068, .06, .045, .034];
-        g.thigh = add(root, sc(lathe([[r[0], .02], [r[0], -.1], [r[1], -P.l1 / S]], 14)), legMats.thigh);
-        g.shin = new THREE.Group(); root.add(g.shin);
-        add(g.shin, sc(lathe([[r[1], .02], [r[2], -.15], [r[3], -P.l2 / S + .02]], 14)), legMats.shin);
-      }
-      g.foot = new THREE.Group(); root.add(g.foot);
-      if (man) {
-        const shoe = MAT({color: def.shoe, roughness: .4, metalness: def.kind === 'sherwani' ? .3 : .1});
-        const f = add(g.foot, new THREE.CapsuleGeometry(.045 * S, .2 * S, 4, 10), shoe); f.rotation.x = PI / 2; f.position.set(0, -.04 * S, .055 * S); f.scale.set(1.05, 1, .75);
-      } else {
-        const f = add(g.foot, new THREE.CapsuleGeometry(.029 * S, .15 * S, 4, 10), skin); f.rotation.x = PI / 2; f.position.set(0, -.046 * S, .045 * S); f.scale.set(1.2, 1, .65);
-        if (def.id === 'pmg') { const alta = add(g.foot, new THREE.BoxGeometry(.064 * S, .006 * S, .19 * S), MAT({color: 0xa3101c, roughness: .6}), false); alta.position.set(0, -.063 * S, .045 * S); }
-        else { const sole = add(g.foot, new THREE.BoxGeometry(.064 * S, .016 * S, .19 * S), gold, false); sole.position.set(0, -.058 * S, .045 * S); }
-      }
-      return g;
+      o.material = m; mats.push(m);
     });
-
-    // ----- arms -----
-    const arms = [1, -1].map(side => {
-      const a = {side};
-      a.upper = new THREE.Group(); a.fore = new THREE.Group(); a.hand = new THREE.Group(); root.add(a.upper, a.fore, a.hand);
-      if (def.kind === 'nauvari') {
-        const puff = add(a.upper, sc(new THREE.SphereGeometry(.066, 14, 10)), legMats.sleeve); puff.position.y = -.035 * S; puff.scale.set(1.1, .95, 1.1);
-        add(a.upper, sc(lathe([[.052, -.05], [.046, -.16], [.043, -.235]], 12)), legMats.sleeve);
-        add(a.upper, sc(lathe([[.046, -.22], [.046, -.255]], 12)), MAT({map: TX.zari, roughness: .45, metalness: .3}));
-        add(a.upper, sc(lathe([[.036, -.25], [.034, -.27]], 10)), skin);
-      } else if (def.kind === 'lehenga') {
-        add(a.upper, sc(lathe([[.048, .01], [.046, -.08], [.042, -.27]], 12)), skin);
-        add(a.upper, sc(lathe([[.05, .01], [.049, -.07]], 12)), legMats.sleeve);
-      } else if (def.kind === 'gown') add(a.upper, sc(lathe([[.046, .01], [.044, -.1], [.038, -.27]], 12)), skin);
-      else add(a.upper, sc(lathe([[.062, .02], [.058, -.1], [.05, -.27]], 12)), legMats.coat);
-      const foreMat = man ? legMats.coat : skin;
-      add(a.fore, sc(lathe([[man ? .05 : .035, .01], [man ? .045 : .032, -.12], [man ? .042 : .027, -.24]], 12)), foreMat);
-      if (!man) { const cols = def.id === 'pmg' ? [0x0d5a2a, 0xa3101c, 0xc9a050, 0xa3101c, 0x0d5a2a] : [0xc9a050, 0xc9a050]; cols.forEach((c, i) => { const b = add(a.fore, sc(new THREE.TorusGeometry(.034, .006, 6, 14)), c === 0xc9a050 ? gold : MAT({color: c, roughness: .3, metalness: .2}), false); b.position.y = (-.19 - i * .011) * S; b.rotation.x = PI / 2; }); }
-      else { const cuff = add(a.fore, sc(new THREE.CylinderGeometry(.033, .033, .02, 10)), MAT({color: 0xf2efe8, roughness: .6}), false); cuff.position.y = -.235 * S; }
-      const hand = add(a.hand, new THREE.CapsuleGeometry(.02 * S, .075 * S, 4, 8), skin); hand.position.y = -.06 * S; hand.scale.set(1.3, 1, .5);
-      return a;
-    });
-
-    // ----- cloth: nauvari pallu and front pleats, dupattas and stoles -----
-    const lp = new V3();
-    const anchorRow = (grp, a, b) => out => { for (let i = 0; i < out.length; i++) { lp.lerpVectors(a, b, i / (out.length - 1)); grp.localToWorld(out[i].copy(lp)); } };
+    group.add(root); root.updateMatrixWorld(true);
+    const rest = {};
+    for (const [n, b] of Object.entries(B)) rest[n] = {p: b.getWorldPosition(new V3()), q: b.getWorldQuaternion(new THREE.Quaternion()), lq: b.quaternion.clone()};
+    const aimOff = (n, ch) => frameQ(new V3().subVectors(rest[ch].p, rest[n].p), ZF, new THREE.Quaternion()).invert().multiply(rest[n].q);
+    const O = {};
+    for (const s of 'lr') { O['thigh_' + s] = aimOff('thigh_' + s, 'calf_' + s); O['calf_' + s] = aimOff('calf_' + s, 'foot_' + s); O['upperarm_' + s] = aimOff('upperarm_' + s, 'lowerarm_' + s); O['lowerarm_' + s] = aimOff('lowerarm_' + s, 'hand_' + s); }
+    // relaxed hands: a light curl on every finger joint
+    for (const [n, b] of Object.entries(B)) if (/^(index|middle|ring|pinky)_0[123]_[lr]$/.test(n)) b.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(XAX, .28)); else if (/^thumb_0[23]_[lr]$/.test(n)) b.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(XAX, .15));
+    const man = def.kind === 'sherwani' || def.kind === 'suit', skirt = def.kind === 'lehenga' || def.kind === 'gown';
+    const P = {man, skirt, l1: rest.thigh_l.p.distanceTo(rest.calf_l.p), l2: rest.calf_l.p.distanceTo(rest.foot_l.p), ah: rest.foot_l.p.y, ball: Math.max(.08, rest.ball_l.p.z - rest.foot_l.p.z), heel: .055,
+      hipW: Math.abs(rest.thigh_l.p.x), ua: rest.upperarm_l.p.distanceTo(rest.lowerarm_l.p), fa: rest.lowerarm_l.p.distanceTo(rest.hand_l.p),
+      hipMid: new V3().addVectors(rest.thigh_l.p, rest.thigh_r.p).multiplyScalar(.5),
+      v0: man ? 1.28 : 1.12, L: man ? .74 : .64, track: man ? .085 : -.012, stance: man ? .12 : .07, hipRoll: man ? .035 : .09, hipSway: man ? .014 : .03, armSwing: man ? .24 : .15, out: man ? .1 : .03, S: 1};
+    // where the body surface is in the rest pose (for draping the pallu and dupattas onto it)
+    const pts = [];
+    for (const o of meshes) if (/skin|G_blouse|G_choli|G_coat|G_bodice|G_gown|G_nauvari/.test(o.userData.mname)) { const a = o.geometry.attributes.position, v = new V3(); for (let i = 0; i < a.count; i += 2) pts.push(v.fromBufferAttribute(a, i).applyMatrix4(o.matrixWorld).clone()); }
+    const surf = (x, y, dir) => { let best = dir > 0 ? -9 : 9; for (const p of pts) if (Math.abs(p.x - x) < .025 && Math.abs(p.y - y) < .025) best = dir > 0 ? Math.max(best, p.z) : Math.min(best, p.z); return Math.abs(best) > 5 ? 0 : best; };
+    const anchorRow = (bn, a, b) => { const la = B[bn].worldToLocal(a.clone()), lb = B[bn].worldToLocal(b.clone()); return out => { for (let i = 0; i < out.length; i++) B[bn].localToWorld(out[i].lerpVectors(la, lb, i / (out.length - 1))); }; };
+    const ySh = rest.upperarm_l.p.y + .035, yW = rest.spine_01.p.y - .01, cloths = [];
     if (def.kind === 'nauvari') {
-      const pm = MAT({map: TX.zari, roughness: .45, metalness: .25, side: THREE.DoubleSide});
-      cloths.push(new Cloth(4, 14, .3 * S, 1.12 * S, pm, anchorRow(spine, new V3(.03, .37, -.105).multiplyScalar(S), new V3(.18, .39, -.05).multiplyScalar(S))));
-      const fm = MAT({map: TX.zari, roughness: .45, metalness: .25, side: THREE.DoubleSide}); fm.map = TX.zari.clone(); fm.map.repeat.set(1, .3); fm.map.needsUpdate = true;
-      cloths.push(new Cloth(3, 8, .15 * S, .5 * S, fm, anchorRow(pelvis, new V3(-.07, .09, .175).multiplyScalar(S), new V3(.07, .09, .175).multiplyScalar(S))));
-      // the pallu crossing the blouse from the right waist up over the left shoulder
-      const pts = [[-.12, -.02], [-.07, .08], [-.01, .17], [.05, .26], [.1, .34], [.14, .39]].map(([x, y]) => { const r = y < .2 ? .14 : .15, z = Math.sqrt(Math.max(0, r * r - x * x)) * .8 + .016; return new V3(x, y, z).multiplyScalar(S); });
-      pts.push(new V3(.15, .41, 0).multiplyScalar(S), new V3(.12, .38, -.1).multiplyScalar(S));
-      const curve = new THREE.CatmullRomCurve3(pts), seg = 30, pos = [], uv = [], idx = [];
+      const pm = new THREE.MeshStandardMaterial({map: TX.zari, roughness: .45, metalness: .25, side: THREE.DoubleSide}); mats.push(pm);
+      cloths.push(new Cloth(4, 14, .3, 1.12, pm, anchorRow('spine_03', new V3(.03, ySh, surf(.03, ySh, -1) - .014), new V3(.17, ySh + .02, surf(.15, ySh, -1) - .01))));
+      // the pallu crossing the blouse from the right waist up over the left shoulder, bound to the chest
+      const ctrl = [];
+      for (let k = 0; k <= 6; k++) { const t = k / 6, x = lerp(-.12, .13, t), y = lerp(yW + .02, ySh - .02, t); ctrl.push(new V3(x, y, surf(x, y, 1) + .015)); }
+      ctrl.push(new V3(.15, ySh + .03, (surf(.15, ySh, 1) + surf(.15, ySh, -1)) / 2), new V3(.13, ySh - .02, surf(.13, ySh - .02, -1) - .014));
+      const curve = new THREE.CatmullRomCurve3(ctrl), seg = 36, pos = [], uv = [], idx = [];
       for (let i = 0; i <= seg; i++) {
-        const t = i / seg, p = curve.getPoint(t), tg = curve.getTangent(t), out = new V3(p.x, 0, p.z).normalize(), side = new V3().crossVectors(tg, out).normalize().multiplyScalar(.075 * S);
-        pos.push(p.x + side.x, p.y + side.y, p.z + side.z, p.x - side.x, p.y - side.y, p.z - side.z); uv.push(0, 1 - t * .4, 1, 1 - t * .4);
+        const t = i / seg, p = curve.getPoint(t), tg = curve.getTangent(t), out = new V3(p.x, 0, p.z - rest.spine_03.p.z).normalize(), sd = new V3().crossVectors(tg, out).normalize().multiplyScalar(.07);
+        pos.push(p.x + sd.x, p.y + sd.y, p.z + sd.z, p.x - sd.x, p.y - sd.y, p.z - sd.z); uv.push(0, 1 - t * .4, 1, 1 - t * .4);
         if (i < seg) { const k = i * 2; idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); }
       }
       const rg = new THREE.BufferGeometry(); rg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); rg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); rg.setIndex(idx); rg.computeVertexNormals();
-      add(spine, rg, pm);
-    } else if (def.kind === 'lehenga') {
-      const dm = MAT({map: fabricTex(def.dupatta, '#f3dc96', {hem: .06, w: 256, h: 512}), roughness: .5, side: THREE.DoubleSide, transparent: false});
-      cloths.push(new Cloth(4, 13, .36 * S, 1.15 * S, dm, anchorRow(spine, new V3(.02, .37, -.11).multiplyScalar(S), new V3(.17, .39, -.04).multiplyScalar(S))));
+      const inv = new THREE.Matrix4().copy(B.spine_03.matrixWorld).invert(); rg.applyMatrix4(inv);
+      const band = new THREE.Mesh(rg, pm); band.castShadow = true; band.frustumCulled = false; B.spine_03.add(band);
+    } else if (def.dupatta) {
+      const dm = new THREE.MeshStandardMaterial({map: fabricTex(def.dupatta, '#f3dc96', {hem: .06, w: 256, h: 512}), roughness: .5, side: THREE.DoubleSide}); mats.push(dm);
+      cloths.push(new Cloth(4, 13, .36, 1.15, dm, anchorRow('spine_03', new V3(.02, ySh, surf(.02, ySh, -1) - .014), new V3(.17, ySh + .02, surf(.15, ySh, -1) - .01))));
     } else if (def.stole) {
-      const sm = MAT({map: fabricTex(def.stole, '#e2c070', {hem: .05, w: 256, h: 512}), roughness: .5, side: THREE.DoubleSide});
-      cloths.push(new Cloth(3, 12, .26 * S, 1.0 * S, sm, anchorRow(spine, new V3(-.17, .4, .02).multiplyScalar(S), new V3(-.08, .41, -.1).multiplyScalar(S))));
+      const sm = new THREE.MeshStandardMaterial({map: fabricTex(def.stole, '#e2c070', {hem: .05, w: 256, h: 512}), roughness: .5, side: THREE.DoubleSide}); mats.push(sm);
+      cloths.push(new Cloth(3, 12, .26, 1.0, sm, anchorRow('spine_03', new V3(-.17, ySh + .02, surf(-.15, ySh, -1) - .012), new V3(-.05, ySh + .03, surf(-.05, ySh, -1) - .012))));
     }
-    cloths.forEach(c => root.add(c.mesh));
-    root.traverse(o => { if (o.isMesh) o.material.transparent = false; });
-    group.add(root); root.visible = false;
-    return {def, P, root, pelvis, spine, neck, head, legs, arms, skirt, cloths, mats, active: false, fade: 0};
+    cloths.forEach(c => group.add(c.mesh));
+    root.visible = false; cloths.forEach(c => c.mesh.visible = false);
+    return {def, P, root, B, O, rest, cloths, mats, legs: [{}, {}], active: false};
+  }
+  let models = [], loading = null;
+  function loadModels() {
+    if (!loading) loading = Promise.all(CAST.map(def => loadGLB('models/' + def.id + '.glb').then(g => makeModel(def, g)))).then(ms => { models = ms; return ms; });
+    return loading;
   }
 
-  const models = CAST.map(makeModel);
 
   /* ---------------- per-frame simulation ---------------- */
   const tmp = {x: 0, z: 0, tx: 0, tz: 1}, tmp2 = {x: 0, z: 0, tx: 0, tz: 1};
@@ -388,7 +281,7 @@ export async function createRunway(opts) {
     const R = m.R = ROUTES[m.def.side], P = m.P;
     Object.assign(m, {active: true, d: 0, v: 0, life: 0, phase: 'walk', posed: false, poseT: 0, pw: 0, swing: -1, lastLand: 0, clock: 0, sway: 0, py: null, roll: 0, gy: 0});
     m.feet = [1, -1].map(side => ({side, d: side > 0 ? .04 : -.04, lat: side * P.stance, h: R.h(0), pitch: 0, u: 0}));
-    m.root.visible = true; place(m, 0); m.cloths.forEach(c => c.reset()); place(m, 0);
+    m.root.visible = true; m.cloths.forEach(c => c.mesh.visible = true); place(m, 0); m.cloths.forEach(c => c.reset()); place(m, 0);
   }
   function setFade(m, a) {
     const tr = a < .999;
@@ -427,68 +320,76 @@ export async function createRunway(opts) {
       if (worst && wd > .07) startSwing(m, worst.f, {d: worst.td, lat: worst.tl, h: R.h(worst.td), moving: false}, .42);
     }
   }
+  const qA = new THREE.Quaternion(), qB = new THREE.Quaternion(), qP = new THREE.Quaternion(), eul = new THREE.Euler(0, 0, 0, 'YXZ');
+  const vA = new V3(), vB = new V3(), vC = new V3(), F = new V3(), RT = new V3(), OUTV = new V3();
+  // bones are set parent before child, so each one only needs its own world matrix refreshed (children follow at render)
+  function setQ(b, q) { qP.setFromRotationMatrix(m4.extractRotation(b.parent.matrixWorld)); b.quaternion.copy(qP.invert().multiply(q)); b.updateWorldMatrix(false, false); }
+  function aim(m, n, from, to, fwd) { frameQ(vC.subVectors(to, from), fwd, qA); qA.multiply(m.O[n]); setQ(m.B[n], qA); }
+  function rotRest(m, n, e) { qA.setFromEuler(e).multiply(m.rest[n].q); setQ(m.B[n], qA); }
   function place(m, dt) {
-    const R = m.R, P = m.P, S = P.S;
+    const R = m.R, P = m.P, B = m.B;
     R.at(m.d, tmp); const yaw = Math.atan2(tmp.tx, tmp.tz);
-    // feet / ankles
     const ank = m.feet.map(f => ankleOf(m, f, new V3()));
     // pelvis sway towards the supporting foot
     const sup = m.swing >= 0 ? m.feet[1 - m.swing] : null;
     const swTarget = sup ? sup.lat * .55 + sup.side * P.hipSway : (m.feet[0].lat + m.feet[1].lat) * .5;
     m.sway = dt ? m.sway + (swTarget - m.sway) * Math.min(1, dt * 8) : swTarget;
     const px = tmp.x + tmp.tz * m.sway, pz = tmp.z - tmp.tx * m.sway;
-    // pelvis height from the legs: as high as every planted leg allows (inverted-pendulum rise and fall)
+    // hip height from the legs: as high as every planted leg allows (the rise and fall of a real walk), soft knee at mid-stance
     let yT = Infinity; const Lg = (P.l1 + P.l2) * .992;
     m.feet.forEach((f, i) => { if (i === m.swing && f.u > .05 && f.u < .95) return; const hx = px + tmp.tz * f.side * P.hipW, hz = pz - tmp.tx * f.side * P.hipW, dh = Math.hypot(hx - ank[i].x, hz - ank[i].z); yT = Math.min(yT, ank[i].y + Math.sqrt(Math.max(0, Lg * Lg - dh * dh))); });
-    yT = Math.min(yT, Math.min(ank[0].y, ank[1].y) + Lg * (m.v > .3 ? .972 : .99)) - .006;   // a soft knee at mid-stance flattens the bob
+    yT = Math.min(yT, Math.min(ank[0].y, ank[1].y) + Lg * (m.v > .3 ? .972 : .99)) - .006;
     m.py = m.py == null || !dt ? yT : m.py + (yT - m.py) * Math.min(1, dt * 22);
-    // pelvis rotation: catwalk hip roll and twist, upper body counter-rotates
-    const fl = m.feet[0].d - m.feet[1].d, Lr = P.L;
-    const gy = -.13 * clamp(fl / Lr, -1, 1) * (P.man ? .7 : 1);
+    // catwalk hip roll and twist; the chest counter-rotates; the head stays level and looks ahead
+    const fl = m.feet[0].d - m.feet[1].d;
+    const gy = -.13 * clamp(fl / P.L, -1, 1) * (P.man ? .7 : 1);
     const rollT = m.swing >= 0 && m.feet[m.swing].to.moving ? -m.feet[m.swing].side * P.hipRoll * Math.sin(PI * m.feet[m.swing].u) : 0;
     m.roll = dt ? m.roll + (rollT - m.roll) * Math.min(1, dt * 14) : rollT;
     const pw = m.pw, turn = m.def.side * .3 * pw;
-    e.set(.03 + clamp(-m.acc || 0, -1, 1) * .02, yaw + gy + turn * .4, m.roll); m.pelvis.position.set(px, m.py, pz); m.pelvis.quaternion.setFromEuler(e);
-    m.spine.rotation.set(-.02, -gy * (P.man ? .9 : .7) + turn * .35, -m.roll * .8 + (m.def.id === 'pmg' ? -m.def.side * .05 * pw : 0), 'YXZ');
-    m.neck.rotation.set(.03, -gy * .25, -m.roll * .2, 'YXZ');
-    m.head.rotation.set(-.04 * pw, turn * .45, m.roll * .05 + m.def.side * .06 * pw, 'YXZ');
-    if (m.skirt) { m.skirtA = (m.skirtA || 0) + ((m.acc || 0) * .05 - (m.skirtA || 0)) * Math.min(1, dt * 4); m.skirt.rotation.set(-.04 * clamp(m.v, 0, 1.3) - m.skirtA, -gy * .3, -m.roll * .7); }
-    m.root.updateMatrixWorld(true);
-    fwd.set(Math.sin(yaw + gy), 0, Math.cos(yaw + gy));
-    // legs (IK)
-    m.legs.forEach((g, i) => {
-      const f = m.feet[i]; m.pelvis.localToWorld(hipW.set(f.side * P.hipW, 0, 0));
-      pole.copy(fwd).addScaledVector(UP, .1); ik(hipW, ank[i], P.l1, P.l2, pole, knee);
-      orient(g.thigh, hipW, knee, fwd); orient(g.shin, knee, ank[i], fwd);
+    eul.set(.02 + clamp(-m.acc || 0, -1, 1) * .02, yaw + gy + turn * .4, m.roll); qB.setFromEuler(eul);
+    vB.subVectors(m.rest.pelvis.p, P.hipMid).applyQuaternion(qB).add(vA.set(px, m.py, pz));
+    B.pelvis.position.copy(B.pelvis.parent.worldToLocal(vB.clone()));
+    qA.copy(qB).multiply(m.rest.pelvis.q); setQ(B.pelvis, qA);
+    const sy = -gy * (P.man ? .9 : .7) + turn * .35, sr = -m.roll * .8 + (m.def.id === 'pmg' ? -m.def.side * .05 * pw : 0);
+    ['spine_01', 'spine_02', 'spine_03'].forEach((n, k) => { const w = [.35, .7, 1][k]; eul.set(.015, yaw + gy + turn * .4 + sy * w, m.roll + sr * w); rotRest(m, n, eul); });
+    eul.set(.02, yaw + gy * .1 + turn * .6, m.roll * .05); rotRest(m, 'neck_01', eul);
+    eul.set(-.03 * pw, yaw + turn * .75, m.def.side * .05 * pw); rotRest(m, 'head', eul);
+    F.set(Math.sin(yaw + gy), 0, Math.cos(yaw + gy)); RT.set(-F.z, 0, F.x);
+    // legs: two-bone IK onto the planted or swinging ankle; the foot rolls heel to toe; toes stay flat on the ground
+    m.feet.forEach((f, i) => {
+      const s = i === 0 ? 'l' : 'r', g = m.legs[i];
+      const hip = B['thigh_' + s].getWorldPosition(g.hip || (g.hip = new V3()));
+      pole.copy(F).addScaledVector(UP, .1); ik(hip, ank[i], P.l1, P.l2, pole, knee);
+      g.knee = (g.knee || new V3()).copy(knee); g.ank = ank[i];
+      aim(m, 'thigh_' + s, hip, g.knee, F); aim(m, 'calf_' + s, g.knee, ank[i], F);
       R.at(f.d, tmp2); const fy = Math.atan2(tmp2.tx, tmp2.tz) + f.side * P.out;
-      e.set(f.pitch, fy, 0); g.foot.position.copy(ank[i]); g.foot.quaternion.setFromEuler(e);
-      g.hip = hipW.clone(); g.knee = knee.clone(); g.ank = ank[i];
+      qA.setFromAxisAngle(UP, fy); qB.setFromAxisAngle(XAX, f.pitch); qA.multiply(qB).multiply(m.rest['foot_' + s].q); setQ(B['foot_' + s], qA);
+      qA.setFromAxisAngle(UP, fy); qB.setFromAxisAngle(XAX, f.pitch > 0 ? f.pitch * .12 : f.pitch); qA.multiply(qB).multiply(m.rest['ball_' + s].q); setQ(B['ball_' + s], qA);
     });
-    // arms (IK): natural swing opposite to the legs, PMG puts a hand on her hip when she poses
-    const right = new V3(-fwd.z, 0, fwd.x);
-    m.arms.forEach((a, i) => {
-      m.spine.localToWorld(sh.set(a.side * P.shW, .335 * S, -.005 * S));
+    // arms: swing opposite to the legs; PMG and the women put a hand on the hip when they pose
+    ['l', 'r'].forEach((s, i) => {
+      const side = i === 0 ? 1 : -1, sh = B['upperarm_' + s].getWorldPosition(vA);
       const legF = m.feet[1 - i], sw = clamp((legF.d - m.d) / (P.L * .6), -1, 1) * P.armSwing * clamp(m.v / P.v0 + .15, 0, 1);
-      const out = a.side > 0 ? -1 : 1;    // sign of the outward direction along the right vector
-      wrist.copy(sh).addScaledVector(UP, -(P.ua + P.fa) * .93).addScaledVector(fwd, sw + .02).addScaledVector(right, out * (P.man ? .06 : m.def.kind === 'nauvari' ? .06 : .035));
+      OUTV.copy(RT).multiplyScalar(-side);                        // outward for this arm
+      wrist.copy(sh).addScaledVector(UP, -(P.ua + P.fa) * .94).addScaledVector(F, sw + .03).addScaledVector(OUTV, P.skirt ? .1 : m.def.kind === 'nauvari' ? .075 : P.man ? .06 : .05);
       wrist.y += sw * sw * .5;
-      pole.copy(fwd).multiplyScalar(-1).addScaledVector(right, out * .25);
-      const hp = (m.def.id === 'pmg' || (!P.man && i === 0)) ? (a.side === m.def.side ? 0 : pw) : 0;
+      pole.copy(F).multiplyScalar(-1).addScaledVector(OUTV, .25);
+      const hp = !P.man && side !== m.def.side ? pw : 0;
       if (hp > 0) {
-        m.pelvis.localToWorld(elbow.set(a.side * .17 * S, .1 * S, -.01 * S));
-        wrist.lerp(elbow, hp); pole.lerp(new V3().copy(right).multiplyScalar(out).addScaledVector(fwd, -.5), hp);
+        B.spine_01.getWorldPosition(vB).addScaledVector(OUTV, .17).addScaledVector(UP, .04);
+        wrist.lerp(vB, hp); pole.lerp(vC.copy(OUTV).addScaledVector(F, -.5), hp);
       }
       ik(sh, wrist, P.ua, P.fa, pole, elbow);
-      orient(a.upper, sh, elbow, fwd); orient(a.fore, elbow, wrist, fwd);
-      a.hand.position.copy(wrist); a.hand.quaternion.copy(a.fore.quaternion);
+      const e2 = elbow.clone();
+      aim(m, 'upperarm_' + s, sh.clone(), e2, F); aim(m, 'lowerarm_' + s, e2, wrist, F);
     });
   }
   function colliders(m) {
-    const P = m.P, S = P.S, cs = m._cols || (m._cols = Array.from({length: 7}, () => ({a: new V3(), b: new V3(), r: 0})));
-    m.pelvis.localToWorld(cs[0].a.set(0, -.02 * S, 0)); m.spine.localToWorld(cs[0].b.set(0, .3 * S, -.01 * S)); cs[0].r = (P.man ? .15 : .128) * S;
-    m.pelvis.localToWorld(cs[1].a.set(.08 * S, -.04 * S, 0)); m.pelvis.localToWorld(cs[1].b.set(-.08 * S, -.04 * S, 0)); cs[1].r = (m.def.kind === 'nauvari' ? .15 : .14) * S;
-    m.legs.forEach((g, i) => { cs[2 + i * 2].a.copy(g.hip); cs[2 + i * 2].b.copy(g.knee); cs[2 + i * 2].r = .105 * S; cs[3 + i * 2].a.copy(g.knee); cs[3 + i * 2].b.copy(g.ank); cs[3 + i * 2].r = .085 * S; });
-    if (m.skirt) { cs[6].a.copy(m.pelvis.position).y -= .6 * S; cs[6].b.copy(m.pelvis.position).y -= .85 * S; cs[6].r = .35 * S; } else cs[6].r = 0;
+    const B = m.B, cs = m._cols || (m._cols = Array.from({length: 7}, () => ({a: new V3(), b: new V3(), r: 0})));
+    B.pelvis.getWorldPosition(cs[0].a); B.neck_01.getWorldPosition(cs[0].b); cs[0].r = m.P.man ? .15 : .125;
+    B.thigh_l.getWorldPosition(cs[1].a); B.thigh_r.getWorldPosition(cs[1].b); cs[1].r = m.def.kind === 'nauvari' ? .15 : .13;
+    m.legs.forEach((g, i) => { cs[2 + i * 2].a.copy(g.hip); cs[2 + i * 2].b.copy(g.knee); cs[2 + i * 2].r = m.def.kind === 'nauvari' ? .11 : .09; cs[3 + i * 2].a.copy(g.knee); cs[3 + i * 2].b.copy(g.ank); cs[3 + i * 2].r = .08; });
+    if (m.P.skirt) { B.pelvis.getWorldPosition(cs[6].a).y -= .45; cs[6].b.copy(cs[6].a).y -= .35; cs[6].r = .36; } else cs[6].r = 0;
     return cs;
   }
   function stepModel(m, dt) {
@@ -506,24 +407,27 @@ export async function createRunway(opts) {
     const cols = colliders(m);
     for (const c of m.cloths) c.step(dt, cols, R.h(m.d));
     const a = Math.min(1, m.life / .9) * clamp((R.len - m.d) / 1.8, 0, 1); setFade(m, a);
-    if (m.d >= R.len - .01) { m.active = false; m.root.visible = false; }
+    if (m.d >= R.len - .01) { m.active = false; m.root.visible = false; m.cloths.forEach(c => c.mesh.visible = false); }
   }
 
   /* ---------------- show schedule: PMG opens, then one model every few seconds ---------------- */
   let t = 0, next = 0, idx = 0;
   const GAP = 9.5;
-  function reset() { t = 0; next = 0; idx = 0; models.forEach(m => { m.active = false; m.root.visible = false; }); }
+  function reset() { t = 0; next = 0; idx = 0; models.forEach(m => { m.active = false; m.root.visible = false; m.cloths.forEach(c => c.mesh.visible = false); }); }
   function update(dt, force) {
-    if (!group.visible || (api.paused && !force)) return;
+    if (!group.visible || !models.length || (api.paused && !force)) return;
     dt = Math.min(dt, 1 / 20); t += dt;
     if (t >= next) { const m = models[idx]; if (!m.active) { spawn(m); idx = (idx + 1) % models.length; next = t + GAP; } }
     for (const m of models) if (m.active) stepModel(m, dt);
   }
-  const pmg = models[0];
   const api = {
-    group, models, reset, update, paused: false,
-    setActive(on) { if (on && !group.visible) reset(); group.visible = on; if (!on) reset(); },
-    lead() { return pmg.active ? {head: pmg.head.getWorldPosition(new V3()), pos: pmg.pelvis.position.clone(), dir: (pmg.R.at(pmg.d, tmp), new V3(tmp.tx, 0, tmp.tz)), d: pmg.d, life: pmg.life} : null; }
+    group, reset, update, paused: false,
+    get models() { return models; },
+    setActive(on) {
+      if (on && !group.visible) { reset(); if (!models.length) loadModels().then(() => reset()).catch(e => console.warn('runway models', e)); }
+      group.visible = on; if (!on) reset();
+    },
+    lead() { const p = models[0]; return p && p.active ? {head: p.B.head.getWorldPosition(new V3()).add(new V3(0, .1, 0)), pos: p.B.pelvis.getWorldPosition(new V3()), dir: (p.R.at(p.d, tmp), new V3(tmp.tx, 0, tmp.tz)), d: p.d, life: p.life} : null; }
   };
   return api;
 }
