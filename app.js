@@ -1117,6 +1117,14 @@ function buildRamp(g, y, ck, pk, sk, lt) {
   for (const [dx, dz] of [[1.35, -.6], [1.35, .6], [-.9, 1.75]]) pk.add(kx + dx, y + .45, kz + dz, PI / 2, 1, 1, pick(PEOPLE_COLS));   // operators face the runway
   label('Live video console', 'camera jib + monitors', kx, y + 3.6, kz, 'inside', '', 'ball');
   label('Ramp', `${RW} m wide · ${H} m high`, (x0 + split) / 2, top + 1.6, cz, 'inside', '', 'ball');
+  // railing around the console, with a gap at the back to walk in
+  { const q = 3.3, rail = (ax, az, ux, uz, len) => { for (const h of [.55, 1.02]) along(g, ax, az, ux, uz, len, .05, y + h, y + h + .05, MAT.steel, false); for (let t = 0; t <= len + .01; t += len / Math.round(len / 1.1)) along(g, ax + ux * t - ux * .025, az + uz * t - uz * .025, ux, uz, .05, .05, y, y + 1.05, MAT.steel, false); };
+    rail(kx - q, kz - q, 1, 0, 2 * q); rail(kx - q, kz + q, 1, 0, 2 * q); rail(kx - q, kz - q, 0, 1, 2 * q); rail(kx + q, kz - q, 0, 1, q - .7); rail(kx + q, kz + .7, 0, 1, q - .7); }
+  // sofa rows between the arms, behind and beside the console, facing the stage
+  for (const [x, z0] of [[kx, 4.2], [kx + 3.1, 4.2], [kx + 5.9, 2.2], [kx + 8.7, 2.2]]) {
+    const z1 = Math.min(13.8, (x - split) * Math.tan(ah) - 3.6);
+    for (const sd of [1, -1]) for (let z = z0 + 1.2; z + 1.2 <= z1 + .01; z += 2.5) { sk.add(x, y, cz + sd * z, PI / 2); seatSofa(pk, x, y, cz + sd * z, PI / 2, .5); seats += 3; }
+  }
   // lounge seating for the rest of the hall, behind the console
   for (let r = 0; r < 8; r++) for (const base of [cz - 2 - 16.2, cz + 2]) for (let i = 0; i < 6; i++) {
     const x = 16 + r * 3, z = base + 1.35 + i * 2.7; sk.add(x, y, z, PI / 2); lt.add(x - 1.15, y, z); seatSofa(pk, x, y, z, PI / 2);
@@ -1493,6 +1501,25 @@ function loop() {
   moveCars(dt); render(); updateLabels(); watchPerf(dt);
 }
 
+/* ---------- music (30% volume, starts on the first tap because browsers block sound before that) and theme ---------- */
+const music = new Audio('music/anthem.mp3'); music.loop = true; music.volume = .3; music.preload = 'none';
+let muted = store.get('muted', false);
+function syncMusic() {
+  const b = $('#bMute'); b.setAttribute('aria-pressed', String(muted)); b.setAttribute('aria-label', muted ? 'Turn music on' : 'Mute music'); b.title = muted ? 'Music off' : 'Music on';
+  b.querySelector('.on').style.display = muted ? 'none' : ''; b.querySelector('.off').style.display = muted ? '' : 'none';
+  if (muted) music.pause(); else music.play().catch(() => {});
+}
+function initChrome() {
+  $('#bMute').addEventListener('click', () => { muted = !muted; store.set('muted', muted); syncMusic(); });
+  const kick = () => { if (!muted && music.paused) music.play().catch(() => {}); };
+  for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, kick);
+  syncMusic();
+  const root = document.documentElement, dark = () => root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  const saved = store.get('theme', null); if (saved) root.dataset.theme = saved;
+  const paint = () => { const d = dark(), b = $('#bTheme'); b.setAttribute('aria-label', d ? 'Switch to light theme' : 'Switch to dark theme'); b.title = d ? 'Dark theme' : 'Light theme'; b.querySelector('.moon').style.display = d ? '' : 'none'; b.querySelector('.sun').style.display = d ? 'none' : ''; };
+  $('#bTheme').addEventListener('click', () => { const t = dark() ? 'light' : 'dark'; root.dataset.theme = t; store.set('theme', t); paint(); });
+  paint();
+}
 /* ---------- UI wiring ---------- */
 function buildUI() {
   const nav = $('#views');
@@ -1553,7 +1580,7 @@ async function main() {
   buildGround(); buildWalls(); buildBallroomShell(); buildBallroomInterior(); buildLobby(); buildEntrance(); buildAncillary();
   buildLandscape(); buildCars(); buildPeople(); buildDims();
   flushStatic();
-  buildUI();
+  buildUI(); initChrome();
   ENV.night = skyEnv(true); ENV.day = skyEnv(false);
   setNight(store.get('night', false));
   if (!mobile) {
