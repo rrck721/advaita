@@ -1830,7 +1830,7 @@ function buildUI() {
     el.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (tour) tour.saved[key] = b.dataset.v; set(b.dataset.v); });
     let v = store.get(key, def); if (!el.querySelector(`[data-v="${v}"]`)) v = def; set(v); return set;
   };
-  setBall = seg('#ballLayout', 'ball', 'reception', v => { curBall = v; $('#cap1').innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Ballroom'; $('#cap1').append(b, ' · ' + buildBall(v)); if (show) show.setActive(isRamp(v) && showPeople, RAMPS[v]); if (crewSys) crewSys.setConsole(showPeople ? CONSOLE : null); if (placing) stopPlacing(); if ($('#teamList')) rebuildTeam(false); });
+  setBall = seg('#ballLayout', 'ball', 'reception', v => { curBall = v; $('#cap1').innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Ballroom'; $('#cap1').append(b, ' · ' + buildBall(v)); if (show) show.setActive(isRamp(v) && showPeople && !finalSet, RAMPS[v]); if (crewSys) crewSys.setConsole(showPeople ? CONSOLE : null); if (finalSet) showFinal(finalSet); if (placing) stopPlacing(); if ($('#teamList')) rebuildTeam(false); });
   setLawn = seg('#lawnLayout', 'lawn', 'empty', v => { curLawn = v; $('#cap2').innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Lawn'; $('#cap2').append(b, ' · ' + buildLawnLayout(v)); if (placing) stopPlacing(); if ($('#teamList')) rebuildTeam(false); });
   $('#tRoof').addEventListener('change', e => { tween = null; setRoof(e.target.checked); });
   $('#tNight').addEventListener('change', e => { if (tour) tour.saved.night = e.target.checked; setNight(e.target.checked); });
@@ -1989,6 +1989,51 @@ function crewFollow() {
   for (const m of ms) { const e = m.B.pelvis.matrixWorld.elements, d = (e[12] - CONSOLE.kx) ** 2 + (e[14] - CONSOLE.kz) ** 2; if (d < bd) { bd = d; best = {x: e[12], z: e[14]}; } }
   return best;
 }
+
+/* ---------- final outfits: a collection's models line up on the stage (one entry per photo; add more sets here) ---------- */
+const FINAL_SETS = [
+  {id: 'avant', name: 'Avant-Garde Theme', models: ['fo1', 'fo2', 'fo3', 'fo4', 'fo5', 'fo6', 'fo7', 'fo8', 'fo9', 'fo10', 'fo11'], blonde: ['fo3']}
+];
+const finalGroup = new THREE.Group(); scene.add(finalGroup);
+let finalSet = null; const finalCache = {};
+function fabricMat(name, base) {
+  const col = base.color.clone(), mk = (draw, rep = 4) => { const c = document.createElement('canvas'); c.width = c.height = 256; draw(c.getContext('2d')); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rep, rep); t.anisotropy = 4; return t; };
+  if (/denim/.test(name)) return new THREE.MeshStandardMaterial({color: col, roughness: .85, map: mk(g => { g.fillStyle = '#d8dbe2'; g.fillRect(0, 0, 256, 256); for (let i = -256; i < 256; i += 3) { g.strokeStyle = `rgba(255,255,255,${.25 + Math.random() * .3})`; g.beginPath(); g.moveTo(i, 0); g.lineTo(i + 256, 256); g.stroke(); } for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(0,0,0,${Math.random() * .12})`; g.fillRect(Math.random() * 256, Math.random() * 256, 2, 1); } }, 6), side: THREE.DoubleSide});
+  if (/gingham/.test(name)) return new THREE.MeshStandardMaterial({roughness: .7, map: (t => (t.repeat.set(14, 4), t))(mk(g => { g.fillStyle = '#f4f2ee'; g.fillRect(0, 0, 256, 256); g.fillStyle = 'rgba(15,15,15,.55)'; for (let i = 0; i < 8; i++) { g.fillRect(i * 32, 0, 16, 256); g.fillRect(0, i * 32, 256, 16); } }, 1)), side: THREE.DoubleSide});
+  if (/satin/.test(name)) return new THREE.MeshPhysicalMaterial({color: col, roughness: .28, sheen: 1, sheenRoughness: .25, sheenColor: col.clone().lerp(new THREE.Color(1, 1, 1), .5), side: THREE.DoubleSide});
+  if (/sheer|tulle/.test(name)) return new THREE.MeshStandardMaterial({color: col, roughness: .6, transparent: true, opacity: /tulle/.test(name) ? .72 : .55, depthWrite: false, side: THREE.DoubleSide});
+  return new THREE.MeshPhysicalMaterial({color: col, roughness: .75, sheen: .4, sheenRoughness: .6, sheenColor: col.clone().lerp(new THREE.Color(1, 1, 1), .4), side: THREE.DoubleSide});
+}
+async function showFinal(id) {
+  finalSet = id; store.set('final', id || '');
+  while (finalGroup.children.length) finalGroup.children.pop();
+  const set = FINAL_SETS.find(f => f.id === id), stageOn = curBall && curBall !== 'empty';
+  if (show) show.setActive(!set && isRamp(curBall) && showPeople, RAMPS[curBall]);      // the runway walk pauses for the finale
+  if (!set || !stageOn) return;
+  const n = set.models.length, span = Math.min(22, (n - 1) * 2.05), y = FL + STAGE.h;
+  await Promise.all(set.models.map(async (mid, i) => {
+    if (!finalCache[mid]) {
+      const g = await loadGLB(`models/final/${mid}.glb`); g.scene.updateMatrixWorld(true);
+      g.scene.traverse(o => {
+        if (!o.isMesh) return; const nm = o.material.name || '';
+        if (/^G_/.test(nm)) o.material = fabricMat(nm, o.material);
+        else if (o.material.map && o.material.transparent) { o.material.alphaTest = .45; o.material.transparent = false; o.material.side = THREE.DoubleSide; if (/ponytail|braid|bob0|long0|short0|hair/i.test(nm) && !set.blonde.includes(mid)) o.material.color.multiplyScalar(.35); }
+        o.castShadow = true; o.receiveShadow = true;
+      });
+      finalCache[mid] = g.scene;
+    }
+    if (finalSet !== id) return;
+    const m = finalCache[mid]; m.position.set(STAGE.x0 + 4.6 + (i % 2) * .35, y, HC.z + (n > 1 ? span / 2 - span * i / (n - 1) : 0)); m.rotation.y = -PI / 2 + (i - (n - 1) / 2) * .025;
+    finalGroup.add(m);
+  }));
+}
+function initFinalUI() {
+  const seg = $('#finalSet');
+  const mk = (id, name, sub) => { const b = document.createElement('button'); b.type = 'button'; b.dataset.v = id; b.innerHTML = ''; b.textContent = name; const sm = document.createElement('small'); sm.textContent = sub; b.appendChild(sm); b.addEventListener('click', () => { paint(id); showFinal(id || null); }); seg.appendChild(b); };
+  const paint = id => seg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === (id || ''))));
+  mk('', 'Off', 'runway show'); for (const f of FINAL_SETS) mk(f.id, f.name, `${f.models.length} models on stage`);
+  const saved = store.get('final', ''); paint(saved); if (saved) showFinal(saved);
+}
 /* ---------- main ---------- */
 async function main() {
   setLoad('Building the venue…');
@@ -2008,7 +2053,7 @@ async function main() {
   catch (e) { console.warn('runway', e); show = null; }
   crewSys = createCrew(loadGLB); scene.add(crewSys.group);
   try { await loadTeam(); } catch (e) { console.warn('team', e); }
-  buildUI(); initChrome(); initTeamUI();
+  buildUI(); initChrome(); initTeamUI(); initFinalUI();
   $('#tourSpeed').value = String(tourSpeed); $('#tourSpeed').addEventListener('change', e => { tourSpeed = +e.target.value || 1; store.set('tourSpeed', tourSpeed); });
   ENV.night = skyEnv(true); ENV.day = skyEnv(false);
   setNight(store.get('night', false));
