@@ -51,7 +51,7 @@ a{color:var(--acc)}
 #labels{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:2}
 .tag{position:absolute;left:0;top:0;transform:translate(-50%,-100%);background:#ffffffeb;color:#0e1a1c;border-radius:8px;padding:4px 9px;font:400 12px/1.3 var(--body);white-space:nowrap;box-shadow:0 4px 14px #0003;will-change:transform}
 .tag b{font-weight:500;display:block;font-size:13px}.tag span{color:#5f6b6d}
-.tag.who{border-left:3px solid #004D53}.tag.who.bouncer{border-left-color:#c0392b}
+.tag.who{border-left:3px solid #004D53}.tag.who.bouncer{border-left-color:#c0392b}.tag.who.table{border-left-color:#b8913f}.tag.who.box{border-left-color:#6c3483}
 .placing canvas{cursor:crosshair}
 .tlist{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:6px;max-height:280px;overflow-y:auto}
 .tlist li{display:grid;grid-template-columns:22px minmax(0,1fr) 44px 30px 30px 30px;gap:4px;align-items:center}
@@ -59,6 +59,9 @@ a{color:var(--acc)}
 .tlist button,.tshare{height:30px;border:1px solid var(--line);border-radius:7px;background:transparent;color:inherit;cursor:pointer;font-size:14px}
 .tlist button:hover,.tshare:hover{background:var(--soft)}
 .tlist li.off input{opacity:.55}.tlist li.off button:nth-of-type(1){visibility:hidden}.tlist li.off button:nth-of-type(2){border-color:var(--acc);color:var(--acc)}
+.prow{display:grid;grid-template-columns:minmax(0,1fr) 64px 72px;gap:6px;margin-top:8px}.prow.b{grid-template-columns:minmax(0,1fr) 100px}
+.prow select{min-width:0;height:30px;padding:0 6px;border:1px solid var(--line);border-radius:7px;background:transparent;color:inherit;font:inherit;font-size:13px}.prow select:disabled{opacity:.4}
+.plist li{grid-template-columns:22px minmax(0,1fr) 30px 30px 30px}.tk.table{background:#b8913f}.tk.box{background:#6c3483}
 .tk{width:22px;height:22px;border-radius:6px;display:grid;place-items:center;font-size:11px;font-weight:500;color:#fff;background:#004D53}.tk.bouncer{background:#c0392b}
 .tshare{width:100%;margin-top:10px;font-size:13px}
 .tag.dim{background:#004D53;color:#fff;font-weight:500}
@@ -205,6 +208,7 @@ footer{margin-top:56px;padding:22px 0 36px;color:var(--mut);font-size:13px;borde
    <button type="button" data-v="rampRing">Ring ramp<small>spine + ring</small></button>
    <button type="button" data-v="rampU">U-turn ramp<small>out and back</small></button>
    <button type="button" data-v="rampRingY">Ring + Y ramp<small>videographer ring</small></button>
+   <button type="button" data-v="rampKey">Keyhole ramp<small>runway + round stage</small></button>
    <button type="button" data-v="empty">Empty<small>bare hall</small></button>
   </div></div>
   <div class="sec"><h3>Lawn layout</h3><div class="seg" id="lawnLayout" role="group" aria-label="Lawn layout">
@@ -223,6 +227,11 @@ footer{margin-top:56px;padding:22px 0 36px;color:var(--mut);font-size:13px;borde
     <label class="sw"><input type="checkbox" id="tPeople" checked><i></i>People</label>
    </div>
    <label class="field">LED screen text<input id="ledText" maxlength="40" autocomplete="off" value="Raja Rani"></label>
+  </div>
+  <div class="sec"><h3>Stalls &amp; box office <small id="propCount"></small></h3>
+   <div class="prow"><select id="tableType" aria-label="Table type"></select><select id="tableLen" aria-label="Table length"></select><button type="button" id="addTable" class="tshare">+ Table</button></div>
+   <div class="prow b"><select id="boxType" aria-label="Box office design"></select><button type="button" id="addBox" class="tshare">+ Box office</button></div>
+   <ul id="propList" class="tlist plist" aria-label="Placed stalls and box offices"></ul>
   </div>
   <div class="sec"><h3>Final outfit</h3><div class="seg" id="finalSet" role="group" aria-label="Final outfit collection"></div></div>
   <div class="sec"><h3>Team &amp; security <small id="teamCount">0 team · 0 bouncers</small></h3>

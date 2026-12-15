@@ -69,11 +69,27 @@ export function rampSpecs({cz, x0}) {
       poses: [lo, up]
     };
   })();
-  return {rampFan: fan, rampRing: ring, rampU: u, rampRingY: ringy};
+  // keyhole (reference photo): a straight runway from the stage into a big round platform with a planted island;
+  // the models walk out, circle the island anticlockwise on plan and come back
+  const key = (() => {
+    const c = P(-14, cz), R = 5.5, RW = 2.4, Jx = c[0] - Math.sqrt(R * R - RW * RW / 4), rw = R - 1.15, e = Math.asin(L / rw), ex = c[0] - rw * Math.cos(e);
+    return {
+      id: 'rampKey', label: 'Keyhole ramp',
+      pieces: [line(P(x0, cz), P(Jx, cz)), {t: 'disc', c, r: R}], hubs: [],
+      consoles: [{x: c[0] + R + 6.6, z: cz, kind: 'main'}],
+      inside: inCircle(c, R), island: {c, r: 1.7},
+      rowsFrom: [0], seatArcs: [arc(c, R - RW / 2, -Math.PI, Math.PI)],
+      legs: [line(P(x0, cz + L), P(ex, cz + L)), arc(c, rw, Math.PI - e, -Math.PI + e), line(P(ex, cz - L), P(x0, cz - L))],
+      poses: [P(c[0] + rw, cz)]
+    };
+  })();
+  return {rampFan: fan, rampRing: ring, rampU: u, rampRingY: ringy, rampKey: key};
 }
 
 /* distance from a point to a runway centreline piece */
 export function pieceDist(p, x, z) {
+  // a round platform counts as a runway reaching 1.2 m (half a runway width) in from its rim, so 'd < width / 2' means on it
+  if (p.t === 'disc') { const r = Math.hypot(x - p.c[0], z - p.c[1]), k = r > 1e-6 ? Math.min(1, (p.r - 1.2) / r) : 0; return {d: Math.max(0, r - (p.r - 1.2)), px: p.c[0] + (x - p.c[0]) * k, pz: p.c[1] + (z - p.c[1]) * k}; }
   if (p.t === 'line') {
     const [ax, az] = p.a, [bx, bz] = p.b, dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
     const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2));

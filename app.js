@@ -13,6 +13,7 @@ import {Reflector} from 'three/addons/objects/Reflector.js';
 import {createRunway, loadGLB} from './runway.js';
 import {rampSpecs, pieceDist} from './ramps.js';
 import {createCrew} from './crew.js';
+import {buildPiece, TABLE_TYPES, BOX_TYPES, loadStallArt} from './stalls.js';
 
 /* ---------- basics ---------- */
 const V3 = THREE.Vector3, PI = Math.PI;
@@ -1249,6 +1250,10 @@ function rampSizes(pieces, y) {
       const len = Math.hypot(p.b[0] - p.a[0], p.b[1] - p.a[1]), ux = (p.b[0] - p.a[0]) / len, uz = (p.b[1] - p.a[1]) / len; total += len;
       line([p.a, p.b]); for (const e of [p.a, p.b]) line([[e[0] - uz * 1.2, e[1] + ux * 1.2], [e[0] + uz * 1.2, e[1] - ux * 1.2]]);
       label(mft(len), '', (p.a[0] + p.b[0]) / 2, yy + 1, (p.a[1] + p.b[1]) / 2, 'dim', 'dim', 'ball');
+    } else if (p.t === 'disc') {
+      line([[p.c[0], p.c[1] - p.r], [p.c[0], p.c[1] + p.r]]);
+      label('Round platform ⌀ ' + mft(p.r * 2), '', p.c[0], yy + 1, p.c[1] + p.r * .5, 'dim', 'dim', 'ball');
+      return `runway ${mft(total)} long, ${mft(RAMP.RW)} wide, round platform ${mft(p.r * 2)} across, ${mft(STAGE.h)} high`;
     } else {
       const span = Math.abs(p.a1 - p.a0), full = span >= PI * 2 - 1e-3, len = span * p.r; total += len;
       line(Array.from({length: 49}, (_, i) => { const a = p.a0 + (p.a1 - p.a0) * i / 48; return [p.c[0] + p.r * Math.cos(a), p.c[1] + p.r * Math.sin(a)]; }));
@@ -1340,6 +1345,19 @@ function buildRampSpec(g, y, spec, sk, pk, lt) {
       // lit edges stop short of a joint so they never cross another runway's deck
       const atHub = (hx, hz) => spec.hubs.some(([qx, qz]) => Math.hypot(hx - qx, hz - qz) < .1), s0 = atHub(ax, az) ? RW / 2 : 0, s1 = atHub(bx, bz) ? RW / 2 : 0;
       for (const sd of [1, -1]) { const nx = -uz * sd * (RW / 2 - .03), nz = ux * sd * (RW / 2 - .03); along(g, ax + nx + ux * s0, az + nz + uz * s0, ux, uz, len - s0 - s1, .05, top, top + .015, edge, false); }
+    } else if (p.t === 'disc') {
+      // round platform: solid deck, lit rim that stops where the runway joins, and a planted island in the middle
+      bandArc(g, p.c[0], p.c[1], p.r / 2, -PI, PI, p.r, y, top, deck);
+      const join = Math.asin(RW / 2 / p.r);
+      bandArc(g, p.c[0], p.c[1], p.r - .03, -PI + join, PI - join, .05, top, top + .015, edge, false);
+      if (spec.island) {
+        const {c: [ix, iz], r: ir} = spec.island, mound = new THREE.Mesh(new THREE.CylinderGeometry(ir * .92, ir, .22, 40), M({color: 0x4c6a2a, roughness: 1}));
+        mound.position.set(ix, top + .11, iz); mound.castShadow = mound.receiveShadow = true; g.add(mound);
+        const leaves = kit([[G.potPlant, MAT.foliageGreen]]), flowers = kit([[new THREE.IcosahedronGeometry(.045, 0), M({color: 0xfbfbf4, roughness: .6})]], {shadow: false});
+        for (let i = 0; i < 22; i++) { const a = R() * PI * 2, rad = Math.sqrt(R()) * (ir - .35); const sy = rr(.6, 1.1); leaves.add(ix + Math.cos(a) * rad, top + .5 - 1.75 * sy * .9, iz + Math.sin(a) * rad, R() * 6, rr(.75, 1.25), sy); }
+        for (let i = 0; i < 90; i++) { const a = R() * PI * 2, rad = Math.sqrt(R()) * (ir - .12); flowers.add(ix + Math.cos(a) * rad, top + .24 + R() * .45 * (1 - rad / ir), iz + Math.sin(a) * rad, 0, rr(.7, 1.3)); }
+        leaves.build(g); flowers.build(g);
+      }
     } else {
       bandArc(g, p.c[0], p.c[1], p.r, p.a0, p.a1, RW, y, top, deck);
       for (const sd of [1, -1]) bandArc(g, p.c[0], p.c[1], p.r + sd * (RW / 2 - .03), p.a0, p.a1, .05, top, top + .015, edge, false);
@@ -1583,7 +1601,7 @@ const ease = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
 /* tour */
 const TOUR = [
   {v: 'aerial'}, {v: 'site'}, {v: 'cutaway'}, {v: 'road'}, {v: 'gate'}, {v: 'porch'}, {v: 'forecourt'}, {v: 'lobby'},
-  {v: 'ballroom', ball: ['reception', 'theatre', 'round', 'ramp', 'rampFan', 'rampRing', 'rampU', 'rampRingY'], each: 3.2},
+  {v: 'ballroom', ball: ['reception', 'theatre', 'round', 'ramp', 'rampFan', 'rampRing', 'rampU', 'rampRingY', 'rampKey'], each: 3.2},
   {v: 'stage'}, {v: 'corner'}, {v: 'counter'}, {v: 'follow', hold: 14},
   {v: 'lawn', lawn: ['empty', 'round', 'theatre', 'reception', 'lounge'], each: 2.8},
   {v: 'lawnEye'}, {v: 'parking'},
@@ -1830,8 +1848,8 @@ function buildUI() {
     el.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (tour) tour.saved[key] = b.dataset.v; set(b.dataset.v); });
     let v = store.get(key, def); if (!el.querySelector(`[data-v="${v}"]`)) v = def; set(v); return set;
   };
-  setBall = seg('#ballLayout', 'ball', 'reception', v => { curBall = v; $('#cap1').innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Ballroom'; $('#cap1').append(b, ' · ' + buildBall(v)); if (show) show.setActive(isRamp(v) && showPeople && !finalSet, RAMPS[v]); if (crewSys) crewSys.setConsole(showPeople ? CONSOLE : null); if (finalSet) showFinal(finalSet); if (placing) stopPlacing(); if ($('#teamList')) rebuildTeam(false); });
-  setLawn = seg('#lawnLayout', 'lawn', 'empty', v => { curLawn = v; $('#cap2').innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Lawn'; $('#cap2').append(b, ' · ' + buildLawnLayout(v)); if (placing) stopPlacing(); if ($('#teamList')) rebuildTeam(false); });
+  setBall = seg('#ballLayout', 'ball', 'reception', v => { curBall = v; $('#cap1').innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Ballroom'; $('#cap1').append(b, ' · ' + buildBall(v)); if (show) show.setActive(isRamp(v) && showPeople && !finalSet, RAMPS[v]); if (crewSys) crewSys.setConsole(showPeople ? CONSOLE : null); if (finalSet) showFinal(finalSet); if (placing) stopPlacing(); if ($('#teamList')) rebuildTeam(false); if ($('#propList')) rebuildProps(false); });
+  setLawn = seg('#lawnLayout', 'lawn', 'empty', v => { curLawn = v; $('#cap2').innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Lawn'; $('#cap2').append(b, ' · ' + buildLawnLayout(v)); if (placing) stopPlacing(); if ($('#teamList')) rebuildTeam(false); if ($('#propList')) rebuildProps(false); });
   $('#tRoof').addEventListener('change', e => { tween = null; setRoof(e.target.checked); });
   $('#tNight').addEventListener('change', e => { if (tour) tour.saved.night = e.target.checked; setNight(e.target.checked); });
   setRoof(store.get('roof', true));
@@ -1901,18 +1919,20 @@ function rebuildTeam(save = true) {
   if (save) store.set('team', team);
   renderTeamList();
 }
-function teamMsg(t) { const h = $('#hint'); h.textContent = t; clearTimeout(teamMsg.k); teamMsg.k = setTimeout(() => { if (placing) h.textContent = 'Click where they should stand · Esc to cancel'; }, 2600); }
+function teamMsg(t) { const h = $('#hint'); h.textContent = t; clearTimeout(teamMsg.k); teamMsg.k = setTimeout(() => { if (placing) h.textContent = placing.prop ? 'Click the floor where it should stand · it faces you · Esc to cancel' : 'Click where they should stand · Esc to cancel'; }, 2600); }
 function startPlacing(p) {
   stopTour(); if (walking) exitWalk(); placing = p; viewer.classList.add('placing');
-  $('#hint').textContent = 'Click where they should stand · Esc to cancel';
+  $('#hint').textContent = p.prop ? 'Click the floor where it should stand · it faces you · Esc to cancel' : 'Click where they should stand · Esc to cancel';
+  if (p.prop && p.id) for (const c of propGroup.children) if (c.userData.pid === p.id) c.visible = false;   // the piece being moved does not block itself
 }
-function stopPlacing() { placing = null; viewer.classList.remove('placing'); $('#hint').textContent = 'Drag to rotate · scroll or pinch to zoom · right-drag to pan'; }
+function stopPlacing() { if (placing && placing.prop) for (const c of propGroup.children) c.visible = true; placing = null; viewer.classList.remove('placing'); $('#hint').textContent = 'Drag to rotate · scroll or pinch to zoom · right-drag to pan'; }
 const ray = new THREE.Raycaster(), _ndc = new THREE.Vector2(), _up = new V3(0, 1, 0);
 const solid = h => { let o = h.object; if (!o.visible || o.userData.people) return false; while (o) { if (o === teamGroup || o === crewSys?.group || o === show?.group) return false; if (o.visible === false) return false; o = o.parent; } return true; };
 function placeAt(cx, cy) {
+  if (placing.prop) return placePropAt(cx, cy);
   const r = renderer.domElement.getBoundingClientRect(); _ndc.set((cx - r.left) / r.width * 2 - 1, -(cy - r.top) / r.height * 2 + 1);
   ray.setFromCamera(_ndc, camera); ray.far = Infinity;
-  const h = ray.intersectObjects([world, ballGroup, lawnGroup, roofGroup], true).find(solid);
+  const h = ray.intersectObjects([world, ballGroup, lawnGroup, roofGroup, propGroup], true).find(solid);
   if (!h) return teamMsg('Click on a floor, the stage or the runway.');
   const n = h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld) : _up;
   if (n.y < .75) return teamMsg('That is a wall or the side of something. Click on a floor.');
@@ -1922,7 +1942,7 @@ function placeAt(cx, cy) {
   ray.far = .25;
   for (const hh of [.4, 1, 1.6]) for (let k = 0; k < 8; k++) {
     const a = k / 8 * PI * 2; ray.set(new V3(x, f + hh, z), new V3(Math.cos(a), 0, Math.sin(a)));
-    if (ray.intersectObjects([world, ballGroup, lawnGroup], true).some(solid)) { ray.far = Infinity; return teamMsg('Too close to a wall or furniture. Pick an open spot.'); }
+    if (ray.intersectObjects([world, ballGroup, lawnGroup, propGroup], true).some(solid)) { ray.far = Infinity; return teamMsg('Too close to a wall or furniture. Pick an open spot.'); }
   }
   ray.far = Infinity;
   if (team.some(p => p.id !== placing.id && spot(p) && Math.hypot(spot(p).x - x, spot(p).z - z) < .5)) return teamMsg('Someone is already standing there.');
@@ -1962,8 +1982,9 @@ function initTeamUI() {
   $('#tNames').checked = store.get('names', true); $('#tNames').addEventListener('change', e => store.set('names', e.target.checked));
   $('#teamShare').addEventListener('click', async () => {
     const data = team.map(p => [p.kind[0], p.sex, p.name, Object.fromEntries(Object.entries(p.pos).map(([k, q]) => [k, [+q.x.toFixed(2), +q.y.toFixed(2), +q.z.toFixed(2), +q.ry.toFixed(2)]]))]);
-    const url = location.origin + location.pathname + '?team=' + encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify(data))))) + location.hash;
-    try { await navigator.clipboard.writeText(url); teamMsg('Link copied: it opens with these people in place.'); } catch { window.prompt('Copy this link', url); }
+    const enc = v => encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify(v)))));
+    const url = location.origin + location.pathname + '?team=' + enc(data) + (props.length ? '&props=' + enc(propsShare()) : '') + location.hash;
+    try { await navigator.clipboard.writeText(url); teamMsg('Link copied: it opens with these people, stalls and box offices in place.'); } catch { window.prompt('Copy this link', url); }
   });
   renderer.domElement.addEventListener('pointerdown', e => { if (placing) placing.down = {x: e.clientX, y: e.clientY}; });
   renderer.domElement.addEventListener('pointerup', e => { if (!placing || !placing.down) return; const d = Math.hypot(e.clientX - placing.down.x, e.clientY - placing.down.y); placing.down = null; if (d < 6) placeAt(e.clientX, e.clientY); });
@@ -1980,6 +2001,130 @@ function initTeamUI() {
   // spots saved per ballroom layout only: sort them into ballroom, lawn and rest-of-site spots
   for (const p of team) { const np = {}; for (const [k, q] of Object.entries(p.pos)) { if (k === 's' || k.includes(':')) { np[k] = q; continue; } const zn = zoneOf(q.x, q.z), nk = zn === 'b' ? 'b:' + k : zn === 'l' ? 'l:' + curLawn : 's'; if (!np[nk]) np[nk] = q; } p.pos = np; }
   rebuildTeam(!!new URLSearchParams(location.search).get('team'));
+}
+/* ---------- Raja Rani stalls and box offices: tables and counters placed anywhere they really fit ---------- */
+const propGroup = new THREE.Group(); scene.add(propGroup);
+let props = [];
+const propCache = {};
+const PROP_INFO = (p) => p.kind === 'box' ? BOX_TYPES[p.type] : TABLE_TYPES[p.type];
+const propKey = p => `${p.kind}|${p.type}|${p.len || 0}`;
+function propPiece(p) { const k = propKey(p); return propCache[k] ||= buildPiece(p.kind, p.type, p.len); }
+const propTop = p => p.kind === 'box' ? 3.5 : p.type === 'booth' ? 3 : p.type === 'rack' ? 2 : 1.5;
+function rebuildProps(save = true) {
+  propGroup.clear(); dropLabels('props');
+  for (const p of props) {
+    const q = spot(p); if (!q) continue;
+    const g = propPiece(p).group.clone(); g.position.set(q.x, q.y, q.z); g.rotation.y = q.ry; g.userData.pid = p.id; propGroup.add(g);
+    label(p.name || 'No name', PROP_INFO(p).name + (p.len ? ' · ' + p.len + ' m' : ''), q.x, q.y + propTop(p), q.z, 'names', 'who ' + p.kind, 'props');
+  }
+  propGroup.updateMatrixWorld(true);
+  if (save) store.set('props', props);
+  renderPropList();
+}
+/* do two footprints (centre, half sizes, turn) overlap? separating-axis test */
+function boxOverlap(a, b) {
+  const ax = [[Math.cos(a.ry), -Math.sin(a.ry)], [Math.sin(a.ry), Math.cos(a.ry)]], bx = [[Math.cos(b.ry), -Math.sin(b.ry)], [Math.sin(b.ry), Math.cos(b.ry)]];
+  for (const axis of [...ax, ...bx]) {
+    const proj = (axes, he) => he[0] * Math.abs(axes[0][0] * axis[0] + axes[0][1] * axis[1]) + he[1] * Math.abs(axes[1][0] * axis[0] + axes[1][1] * axis[1]);
+    if (Math.abs((b.x - a.x) * axis[0] + (b.z - a.z) * axis[1]) > proj(ax, a.he) + proj(bx, b.he)) return false;
+  }
+  return true;
+}
+/* why a piece cannot stand here, or '' when it fits: level floor under all of it, no wall or furniture inside it, no other stall */
+function propFits(p, x, y, z, ry) {
+  const {w, d} = propPiece(p), cs = Math.cos(ry), sn = Math.sin(ry), f0 = floorAt(x, z);
+  const at = (lx, lz) => [x + lx * cs + lz * sn, z - lx * sn + lz * cs];
+  const nx = Math.max(2, Math.ceil(w / .55)), nz = Math.max(2, Math.ceil(d / .55)), pts = [];
+  for (let i = 0; i <= nx; i++) for (let k = 0; k <= nz; k++) pts.push(at((i / nx - .5) * (w - .04), (k / nz - .5) * (d - .04)));
+  if (pts.some(([px, pz]) => Math.abs(floorAt(px, pz) - f0) > .05)) return 'It would hang over an edge (stage, runway or step). Pick a level spot.';
+  const objs = [world, ballGroup, lawnGroup, propGroup];
+  ray.far = 2.6; for (const [px, pz] of pts) { ray.set(new V3(px, y + 2.68, pz), new V3(0, -1, 0)); if (ray.intersectObjects(objs, true).some(solid)) { ray.far = Infinity; return 'Something is already there (furniture, a planter or a wall). Pick an open spot.'; } }
+  const cn = [at(-w / 2, -d / 2), at(w / 2, -d / 2), at(w / 2, d / 2), at(-w / 2, d / 2)];
+  for (const hh of [.3, 1.1, 1.9]) for (let i = 0; i < 4; i++) for (const [a, b] of [[cn[i], cn[(i + 1) % 4]], [cn[i], cn[(i + 2) % 4]]]) {
+    const dir = new V3(b[0] - a[0], 0, b[1] - a[1]), len = dir.length(); ray.set(new V3(a[0], y + hh, a[1]), dir.normalize()); ray.far = len;
+    if (ray.intersectObjects(objs, true).some(solid)) { ray.far = Infinity; return 'It would go through a wall or furniture. Pick an open spot.'; }
+  }
+  ray.far = Infinity;
+  const me = {x, z, ry, he: [w / 2, d / 2]};
+  for (const o of props) { if (o.id === p.id) continue; const q = spot(o); if (!q) continue; const pc = propPiece(o); if (boxOverlap(me, {x: q.x, z: q.z, ry: q.ry, he: [pc.w / 2, pc.d / 2]})) return 'Another stall or box office is already there.'; }
+  if (team.some(o => { const q = spot(o); return q && boxOverlap(me, {x: q.x, z: q.z, ry: 0, he: [.25, .25]}); })) return 'One of the team is standing there. Move them first or pick another spot.';
+  return '';
+}
+function placePropAt(cx, cy) {
+  const r = renderer.domElement.getBoundingClientRect(); _ndc.set((cx - r.left) / r.width * 2 - 1, -(cy - r.top) / r.height * 2 + 1);
+  ray.setFromCamera(_ndc, camera); ray.far = Infinity;
+  const h = ray.intersectObjects([world, ballGroup, lawnGroup, roofGroup, propGroup], true).find(solid);
+  if (!h) return teamMsg('Click on a floor, the stage or the runway.');
+  const n = h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld) : _up;
+  const {x, z} = h.point, f = floorAt(x, z);
+  if (n.y < .75 || Math.abs(h.point.y - f) > .2) return teamMsg('Click on the floor itself, not a wall, furniture or the roof.');
+  const p = placing.id ? props.find(o => o.id === placing.id) : {id: Date.now().toString(36) + Math.floor(Math.random() * 1e4), kind: placing.kind, type: placing.type, len: placing.len, name: '', pos: {}};
+  // face the camera, squared up to the building (or the old turn when moving)
+  const old = spotKey(p), ry = old ? p.pos[old].ry : Math.round(Math.atan2(camera.position.x - x, camera.position.z - z) / (PI / 2)) * (PI / 2);
+  const why = propFits(p, x, h.point.y, z, ry); if (why) return teamMsg(why);
+  const key = keyOf(zoneOf(x, z));
+  if (old && old !== key) delete p.pos[old];
+  p.pos[key] = {x, y: h.point.y, z, ry, t: Date.now()};
+  if (!placing.id) { const same = props.filter(o => o.kind === p.kind).length + 1; p.name = p.kind === 'box' ? 'Box office ' + same : 'Product stall ' + same; props.push(p); }
+  stopPlacing(); rebuildProps();
+}
+function turnProp(p) {
+  const k = spotKey(p), q = p.pos[k], ry = q.ry + PI / 4;
+  propGroup.children.forEach(c => { if (c.userData.pid === p.id) c.visible = false; });
+  const why = propFits(p, q.x, q.y, q.z, ry);
+  propGroup.children.forEach(c => { c.visible = true; });
+  if (why) return teamMsg('Cannot turn it here: ' + why.charAt(0).toLowerCase() + why.slice(1));
+  q.ry = ry; rebuildProps();
+}
+function renderPropList() {
+  const ul = $('#propList'); if (!ul) return; ul.textContent = '';
+  const on = props.filter(spot);
+  $('#propCount').textContent = `${on.filter(p => p.kind === 'table').length} tables · ${on.filter(p => p.kind === 'box').length} box offices shown now`;
+  for (const p of props) {
+    const li = document.createElement('li'), tag = document.createElement('span'); tag.className = 'tk ' + p.kind; tag.textContent = p.kind === 'box' ? 'B' : 'S';
+    tag.title = PROP_INFO(p).name + (p.len ? ', ' + p.len + ' m' : '');
+    const nm = document.createElement('input'); nm.value = p.name; nm.maxLength = 32; nm.setAttribute('aria-label', 'Name'); nm.title = tag.title;
+    nm.addEventListener('change', () => { p.name = nm.value.trim(); rebuildProps(); });
+    const btn = (txt, title, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = txt; b.title = title; b.setAttribute('aria-label', title); b.addEventListener('click', fn); return b; };
+    const q = spot(p); if (!q) li.className = 'off';
+    li.append(tag, nm,
+      q ? btn('↻', 'Turn 45°', () => turnProp(p)) : btn('', 'Not placed in this layout', () => {}),
+      btn(q ? '✥' : '+', q ? 'Move: click the new spot' : 'Place in the layouts open now: click a spot', () => startPlacing({prop: true, id: p.id})),
+      q ? btn('✕', 'Remove from this layout', () => { delete p.pos[spotKey(p)]; rebuildProps(); })
+        : btn('🗑', 'Delete it from every layout', () => { props = props.filter(x => x !== p); rebuildProps(); }));
+    ul.appendChild(li);
+  }
+}
+const propsShare = () => props.map(p => [p.kind[0], p.type, p.len || 0, p.name, Object.fromEntries(Object.entries(p.pos).map(([k, q]) => [k, [+q.x.toFixed(2), +q.y.toFixed(2), +q.z.toFixed(2), +q.ry.toFixed(3)]]))]);
+/* first visit: four product tables along the lobby's ballroom wall (between the planters) and a ticket kiosk near the foyer */
+function defaultProps() {
+  const t = Date.now(), y = FL, mk = (kind, type, len, name, x, z, ry) => ({id: 'd' + props.length + name.length + x, kind, type, len, name, pos: {s: {x, y, z, ry, t}}});
+  const out = [-24, -15.2, -6.4, 2.4].map((x, i) => mk('table', 'display', 2.4, 'Product stall ' + (i + 1), x, LOB.z0 + .95, 0));
+  out.push(mk('box', 'kiosk', 0, 'Box office 1', 28.5, LOB.z0 + 1.7, 0));
+  return out;
+}
+function initPropUI() {
+  const tt = $('#tableType'), tl = $('#tableLen'), bt = $('#boxType');
+  for (const [k, v] of Object.entries(TABLE_TYPES)) tt.add(new Option(v.name, k));
+  for (const [k, v] of Object.entries(BOX_TYPES)) bt.add(new Option(v.name, k));
+  const lens = () => { const L = TABLE_TYPES[tt.value].lens; tl.textContent = ''; tl.disabled = !L; for (const l of L || [1.2]) tl.add(new Option(l + ' m', l)); if (L) tl.value = String(L.includes(1.8) ? 1.8 : L[0]); };
+  tt.addEventListener('change', lens); lens();
+  $('#addTable').addEventListener('click', () => startPlacing({prop: true, kind: 'table', type: tt.value, len: TABLE_TYPES[tt.value].lens ? +tl.value : 0}));
+  $('#addBox').addEventListener('click', () => startPlacing({prop: true, kind: 'box', type: bt.value, len: 0}));
+  const ok = p => p && (p.kind === 'box' ? BOX_TYPES[p.type] : TABLE_TYPES[p.type]);
+  let fromLink = false;
+  try {
+    const q = new URLSearchParams(location.search).get('props');
+    if (q) { fromLink = true; props = JSON.parse(decodeURIComponent(escape(atob(q)))).map(([k, type, len, name, pos], i) => ({id: 'l' + i + hashId(String(name) + type), kind: k === 'b' ? 'box' : 'table', type: String(type), len: +len || 0, name: String(name).slice(0, 32),
+      pos: Object.fromEntries(Object.entries(pos || {}).filter(([l]) => /^(s|[bl]:[a-zA-Z]{1,20})$/.test(l)).map(([l, v]) => [l, {x: +v[0], y: +v[1], z: +v[2], ry: +v[3]}]))})).filter(ok);
+    }
+    else props = (store.get('props', null) || []).filter(ok);
+  } catch { props = (store.get('props', []) || []).filter(ok); }
+  if (!fromLink && store.get('props', null) == null) {
+    scene.updateMatrixWorld(true); props = [];
+    for (const p of defaultProps()) { const q = p.pos.s, why = propFits(p, q.x, q.y, q.z, q.ry); if (why) console.warn('default stall left out:', p.name, why); else props.push(p); }
+  }
+  rebuildProps(fromLink || store.get('props', null) == null);
 }
 /* the camera operator keeps the nearest model on the runway in frame */
 function crewFollow() {
@@ -2053,7 +2198,8 @@ async function main() {
   catch (e) { console.warn('runway', e); show = null; }
   crewSys = createCrew(loadGLB); scene.add(crewSys.group);
   try { await loadTeam(); } catch (e) { console.warn('team', e); }
-  buildUI(); initChrome(); initTeamUI(); initFinalUI();
+  await loadStallArt();
+  buildUI(); initChrome(); initTeamUI(); initPropUI(); initFinalUI();
   $('#tourSpeed').value = String(tourSpeed); $('#tourSpeed').addEventListener('change', e => { tourSpeed = +e.target.value || 1; store.set('tourSpeed', tourSpeed); });
   ENV.night = skyEnv(true); ENV.day = skyEnv(false);
   setNight(store.get('night', false));
@@ -2079,6 +2225,6 @@ async function main() {
   goView(VIEWS[start] ? start : 'aerial', true);
   renderer.setAnimationLoop(loop);
   loadEl.classList.add('done');
-  window.__advaita = {renderer, scene, camera, controls, get composer() { return composer; }, get show() { return show; }, get crew() { return crewSys; }, get team() { return team; }};   // read-only handle for the capture and performance tools
+  window.__advaita = {renderer, scene, camera, controls, get composer() { return composer; }, get show() { return show; }, get crew() { return crewSys; }, get team() { return team; }, get props() { return props; }};   // read-only handle for the capture and performance tools
 }
 main().catch(err => { console.error(err); setLoad('The 3D view could not start on this device (' + (err && err.message || 'WebGL error') + ').'); });
