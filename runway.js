@@ -69,6 +69,48 @@ function fabricTex(base, gold = '#d6b064', {dots = true, hem = 0, w = 512, h = 5
   });
 }
 
+/* a normal map from a grey height canvas (Sobel) */
+function normalFromHeight(hc, strength = 2) {
+  const w = hc.width, h = hc.height, src = hc.getContext('2d').getImageData(0, 0, w, h).data, out = document.createElement('canvas'); out.width = w; out.height = h;
+  const g = out.getContext('2d'), img = g.createImageData(w, h), d = img.data, H = (x, y) => src[(((y + h) % h) * w + (x + w) % w) * 4] / 255;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const dx = (H(x + 1, y) - H(x - 1, y)) * strength, dy = (H(x, y + 1) - H(x, y - 1)) * strength, l = Math.hypot(dx, dy, 1), i = (y * w + x) * 4;
+    d[i] = (-dx / l * .5 + .5) * 255; d[i + 1] = (dy / l * .5 + .5) * 255; d[i + 2] = (1 / l * .5 + .5) * 255; d[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0); const t = new THREE.CanvasTexture(out); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; return t;
+}
+let _weaveN = null;
+function weaveNormal() {
+  if (_weaveN) return _weaveN;
+  const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'); g.fillStyle = '#808080'; g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 256; i += 2) { g.fillStyle = `rgba(255,255,255,${.1 + Math.random() * .1})`; g.fillRect(0, i, 256, 1); g.fillStyle = `rgba(0,0,0,${.06 + Math.random() * .08})`; g.fillRect(i, 0, 1, 256); }
+  _weaveN = normalFromHeight(c, 1.6); _weaveN.repeat.set(10, 10); return _weaveN;
+}
+/* woven silk with zari: returns colour, normal and a roughness/metalness map (gold work is raised and metallic).
+   For skirts the hem border is at the top of the canvas (the skirt's v runs waist to hem). */
+function richFabric(base, {gold = '#dcb45e', buti = 0, hem = 0, waist = 0, panels = 0, damask = false, sequins = 0, rough = .55, size = 1024} = {}) {
+  const mk = () => { const c = document.createElement('canvas'); c.width = c.height = size; return c; }, C = mk(), Hc = mk(), Oc = mk(), g = C.getContext('2d'), hg = Hc.getContext('2d'), og = Oc.getContext('2d'), w = size, h = size;
+  sheen(g, w, h, base, 140); hg.fillStyle = '#6a6a6a'; hg.fillRect(0, 0, w, h); og.fillStyle = `rgb(255,${Math.round(rough * 255)},0)`; og.fillRect(0, 0, w, h);
+  for (let i = 0; i < h; i += 3) { hg.fillStyle = `rgba(255,255,255,${Math.random() * .1})`; hg.fillRect(0, i, w, 1); }
+  for (let i = 0; i < w; i += 3) { hg.fillStyle = `rgba(0,0,0,${Math.random() * .1})`; hg.fillRect(i, 0, 1, h); }
+  const zari = fn => { g.fillStyle = g.strokeStyle = gold; fn(g); hg.fillStyle = hg.strokeStyle = '#e8e8e8'; fn(hg); og.fillStyle = og.strokeStyle = 'rgb(255,82,235)'; fn(og); };
+  const paisley = (c, x, y, r, a = 0) => { c.save(); c.translate(x, y); c.rotate(a); c.beginPath(); c.moveTo(0, -r); c.bezierCurveTo(r * .9, -r * .7, r * .8, r * .7, 0, r); c.bezierCurveTo(-r * .9, r * .5, -r * .5, -r * .3, r * .15, -r * .45); c.fill(); c.beginPath(); c.arc(0, r * 1.35, r * .16, 0, PI * 2); c.fill(); c.restore(); };
+  if (damask) { g.fillStyle = 'rgba(255,255,255,.07)'; hg.fillStyle = '#8a8a8a'; for (const c of [g, hg]) for (let r = 0; r < 8; r++) for (let q = 0; q < 8; q++) { const x = (q + (r % 2) * .5) * w / 8, y = (r + .5) * h / 8; for (const ox of [0, -w]) { c.beginPath(); c.ellipse(x + ox, y, w / 26, h / 13, 0, 0, PI * 2); c.fill(); c.beginPath(); c.ellipse(x + ox, y, w / 13, h / 40, 0, 0, PI * 2); c.fill(); } } }
+  if (panels) zari(c => { c.lineWidth = 3; for (let i = 0; i < panels; i++) { const x = (i + .5) * w / panels; c.globalAlpha = .55; c.beginPath(); c.moveTo(x, 0); c.lineTo(x, h); c.stroke(); } c.globalAlpha = 1; });
+  if (buti) zari(c => { const y0 = hem ? h * (hem + .03) : 0, y1 = h * (1 - waist), rows = Math.max(1, Math.round(buti * (y1 - y0) / h)); for (let r = 0; r < rows; r++) for (let q = 0; q < buti; q++) { const x = (q + (r % 2) * .5 + .25) * w / buti, y = y0 + (r + .5) * (y1 - y0) / rows, rad = w / buti * (hem ? .13 + .1 * (1 - r / rows) : .17); for (const ox of [0, -w]) paisley(c, x + ox, y, rad, (r % 2 ? -.5 : .5)); } });
+  if (hem) zari(c => {
+    const b = h * hem; c.fillRect(0, 0, w, b * .12); c.fillRect(0, b * .88, w, b * .12); c.fillRect(0, b * .2, w, b * .03); c.fillRect(0, b * .77, w, b * .03);
+    const n = 8; for (let i = 0; i < n; i++) { const x = (i + .5) * w / n; paisley(c, x, b * .5, b * .2, 0); c.beginPath(); c.arc(x + w / n / 2, b * .5, b * .07, 0, PI * 2); c.fill(); }
+    for (let i = 0; i < 32; i++) { c.beginPath(); c.moveTo(i * w / 32, b); c.lineTo((i + .5) * w / 32, b * 1.16); c.lineTo((i + 1) * w / 32, b); c.fill(); }
+  });
+  if (waist) zari(c => { c.fillRect(0, h * (1 - waist), w, h * waist); });
+  if (sequins) for (let i = 0; i < sequins; i++) { const x = Math.random() * w, y = Math.random() * h, r = 2 + Math.random() * 2.5; g.fillStyle = Math.random() < .5 ? gold : '#ffffff'; g.globalAlpha = .75; g.beginPath(); g.arc(x, y, r, 0, PI * 2); g.fill(); g.globalAlpha = 1; hg.fillStyle = '#f0f0f0'; hg.beginPath(); hg.arc(x, y, r, 0, PI * 2); hg.fill(); og.fillStyle = 'rgb(255,50,255)'; og.beginPath(); og.arc(x, y, r, 0, PI * 2); og.fill(); }
+  const map = new THREE.CanvasTexture(C); map.colorSpace = THREE.SRGBColorSpace; const orm = new THREE.CanvasTexture(Oc), normalMap = normalFromHeight(Hc, 2.4);
+  for (const t of [map, orm]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; }
+  return {map, normalMap, roughnessMap: orm, metalnessMap: orm, roughness: 1, metalness: 1};
+}
+let _blob = null;
+function blobTex() { if (_blob) return _blob; const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 2, 32, 32, 31); gr.addColorStop(0, 'rgba(0,0,0,.9)'); gr.addColorStop(.6, 'rgba(0,0,0,.35)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return _blob = new THREE.CanvasTexture(c); }
 /* ---------------- rig helpers ---------------- */
 const m4 = new THREE.Matrix4(), tx = new V3(), ty = new V3(), tz = new V3();
 /* the rotation whose +Y points along dir and whose +Z faces fwd */
@@ -205,22 +247,24 @@ export async function createRunway(opts) {
 
   /* ---- characters: rigged MakeHuman bodies with fitted garments (models/<id>.glb), driven bone by bone ---- */
   function garmentMaterial(n, def) {
-    const silk = (map, rough = .42, sheenC = '#ffffff') => new THREE.MeshPhysicalMaterial({map, roughness: rough, sheen: .7, sheenRoughness: .35, sheenColor: new THREE.Color(sheenC), side: THREE.DoubleSide});
+    const silk = (tex, sheenC = '#ffffff', o = {}) => new THREE.MeshPhysicalMaterial({...tex, normalScale: new THREE.Vector2(.7, .7), sheen: .8, sheenRoughness: .35, sheenColor: new THREE.Color(sheenC), side: THREE.DoubleSide, ...o});
+    const plain = (col, rough) => new THREE.MeshPhysicalMaterial({color: col, roughness: rough, normalMap: weaveNormal(), normalScale: new THREE.Vector2(.5, .5), sheen: .35, sheenRoughness: .6, sheenColor: new THREE.Color(col).lerp(new THREE.Color('#ffffff'), .5), side: THREE.DoubleSide});
+    const rep = (tex, x, y) => { for (const k of ['map', 'normalMap', 'roughnessMap']) tex[k].repeat.set(x, y); return tex; };
     const c = def.cols || [];
     switch (n) {
-      case 'G_blouse': return silk(TX.blouseSilk, .45, '#ff8a7a');
-      case 'G_nauvari': return silk(TX.nauvari, .38, '#cfe7a0');
-      case 'G_choli': return silk(fabricTex(c[0], '#f0d080'), .42);
-      case 'G_skirt': { const t = fabricTex(c[1] || c[0], '#e0be6c', {hem: .1}); t.repeat.set(5, 1); return silk(t, .45); }
-      case 'G_gown': { const t = fabricTex(c[0], '#c9d4ff'); t.repeat.set(3, 2); const m = silk(t, .3, '#9fb6ff'); m.metalness = .12; return m; }
-      case 'G_coat': return new THREE.MeshStandardMaterial({map: fabricTex(c[0], def.kind === 'sherwani' ? '#d8b56a' : '#2a2a2a', {dots: def.kind === 'sherwani'}), roughness: def.kind === 'suit' ? .7 : .55, side: THREE.DoubleSide});
-      case 'G_pants': case 'G_top': return new THREE.MeshStandardMaterial({map: fabricTex(c[1] || c[0], '#e8d8b0', {dots: false}), roughness: .65, side: THREE.DoubleSide});
+      case 'G_blouse': return silk(rep(richFabric('#a8101a', {buti: 7, gold: '#e2be78', rough: .5}), 1, 1), '#ff8a7a');
+      case 'G_nauvari': return new THREE.MeshPhysicalMaterial({map: TX.nauvari, roughness: .42, normalMap: weaveNormal(), normalScale: new THREE.Vector2(.45, .45), sheen: .8, sheenRoughness: .35, sheenColor: new THREE.Color('#cfe7a0'), side: THREE.DoubleSide});
+      case 'G_choli': return silk(richFabric(c[0], {buti: 8, gold: '#f0d080', rough: .5}), '#fff2d0');
+      case 'G_skirt': return silk(rep(richFabric(c[1] || c[0], {buti: 6, hem: .17, waist: .025, panels: 4, gold: '#e3be68', rough: .5}), 4, 1), '#fff2d0');
+      case 'G_gown': return silk(rep(richFabric(c[0], {sequins: 2600, gold: '#cfd8ff', rough: .38}), 3, 2), '#9fb6ff');
+      case 'G_coat': return def.kind === 'sherwani' ? silk(rep(richFabric(c[0], {damask: true, buti: 10, gold: '#d8b56a', rough: .55}), 1.5, 1.5), '#fff6dc', {sheen: .5}) : plain(c[0], .72);
+      case 'G_pants': case 'G_top': return plain(c[1] || c[0], .7);
     }
     return null;
   }
   const XAX = new V3(1, 0, 0), ZF = new V3(0, 0, 1);
   function makeModel(def, gltf) {
-    const root = gltf.scene, B = {}, mats = [], meshes = [];
+    const root = gltf.scene, B = {}, mats = [], meshes = [], blinkers = [], lashes = [];
     root.traverse(o => { if (o.isBone) B[o.name] = o; });
     root.traverse(o => {
       if (!o.isMesh) return;
@@ -230,12 +274,14 @@ export async function createRunway(opts) {
       if (!m) {
         m = o.material;
         if (/ponytail|braid|bob0|long0|short0|bun/i.test(nm)) { m.color.set(/bun/i.test(nm) ? 0x15100d : 0x3a2a22); m.alphaTest = .45; m.transparent = false; m.side = THREE.DoubleSide; m.roughness = .5; m.depthWrite = true; }
-        else if (/eyelash|eyebrow/i.test(nm)) { m.alphaTest = .3; m.transparent = false; m.side = THREE.DoubleSide; }
+        else if (/eyelash|eyebrow/i.test(nm)) { m.alphaTest = .3; m.transparent = false; m.side = THREE.DoubleSide; if (/eyelash/i.test(nm)) lashes.push(o); }
         else if (/^gold/.test(nm)) { m.metalness = 1; m.roughness = .28; m.color.set(0xd9a441); }
-        else if (/skin/i.test(nm)) { m.roughness = .58; }
+        else if (/high-poly|_eye/i.test(nm)) { m.alphaTest = .5; m.transparent = false; m.depthWrite = true; m.roughness = .12; }     // clear cornea, wet eye
+        else if (/skin/i.test(nm)) { m = new THREE.MeshPhysicalMaterial({map: m.map, roughness: .5, sheen: .45, sheenRoughness: .5, sheenColor: new THREE.Color(1, .62, .5), specularIntensity: .45}); m.name = nm; }
         else if (/shoes/i.test(nm)) { m.roughness = .45; }
       }
       o.material = m; mats.push(m);
+      if (o.morphTargetDictionary && 'blink' in o.morphTargetDictionary) blinkers.push([o, o.morphTargetDictionary.blink]);
     });
     group.add(root); root.updateMatrixWorld(true);
     const rest = {};
@@ -282,8 +328,10 @@ export async function createRunway(opts) {
       cloths.push(new Cloth(3, 12, .26, 1.0, sm, anchorRow('spine_03', new V3(-.17, ySh + .02, surf(-.15, ySh, -1) - .012), new V3(-.05, ySh + .03, surf(-.05, ySh, -1) - .012))));
     }
     cloths.forEach(c => group.add(c.mesh));
+    const fx = new THREE.Group(), blobs = [0, 1, 2].map(i => { const b = new THREE.Mesh(new THREE.PlaneGeometry(i < 2 ? .3 : .9, i < 2 ? .46 : .9), new THREE.MeshBasicMaterial({map: blobTex(), transparent: true, depthWrite: false, opacity: .5, polygonOffset: true, polygonOffsetFactor: -4})); b.rotation.order = 'YXZ'; b.rotation.x = -PI / 2; b.renderOrder = 2; fx.add(b); return b; });
+    group.add(fx); fx.visible = false;
     root.visible = false; cloths.forEach(c => c.mesh.visible = false);
-    return {def, P, root, B, O, rest, cloths, mats, legs: [{}, {}], active: false};
+    return {def, P, root, B, O, rest, cloths, mats, fx, blobs, blinkers, lashes, blinkT: 1 + Math.random() * 3, ph: Math.random() * 6, legs: [{}, {}], active: false};
   }
   let models = [], loading = null;
   function loadModels() {
@@ -306,7 +354,7 @@ export async function createRunway(opts) {
     const R = m.R = routeOf(m), P = m.P;
     Object.assign(m, {active: true, d: 0, v: 0, life: 0, phase: 'walk', poseIdx: 0, poseT: 0, pw: 0, swing: -1, lastLand: 0, clock: 0, sway: 0, py: null, roll: 0, gy: 0});
     m.feet = [1, -1].map(side => ({side, d: side > 0 ? .04 : -.04, lat: side * P.stance, h: R.h(0), pitch: 0, u: 0}));
-    m.root.visible = true; m.cloths.forEach(c => c.mesh.visible = true); place(m, 0); m.cloths.forEach(c => c.reset()); place(m, 0);
+    m.root.visible = true; m.fx.visible = true; m.cloths.forEach(c => c.mesh.visible = true); place(m, 0); m.cloths.forEach(c => c.reset()); place(m, 0);
   }
   function setFade(m, a) {
     const tr = a < .999;
@@ -355,6 +403,8 @@ export async function createRunway(opts) {
     const R = m.R, P = m.P, B = m.B;
     R.at(m.d, tmp); const yaw = Math.atan2(tmp.tx, tmp.tz);
     const ank = m.feet.map(f => ankleOf(m, f, new V3()));
+    m.feet.forEach((f, i) => { const gh = R.h(f.d), b = m.blobs[i]; world(R, f.d + .05, f.lat, gh + .012, b.position); R.at(f.d, tmp2); b.rotation.y = Math.atan2(tmp2.tx, tmp2.tz); b.material.opacity = (m.fadeA ?? 1) * .55 * (1 - clamp((f.h - gh) / .14, 0, 1)); });
+    { const b = m.blobs[2]; b.position.set(tmp.x, Math.min(R.h(m.feet[0].d), R.h(m.feet[1].d)) + .01, tmp.z); b.material.opacity = (m.fadeA ?? 1) * .28; }
     // pelvis sway towards the supporting foot
     const sup = m.swing >= 0 ? m.feet[1 - m.swing] : null;
     const swTarget = sup ? sup.lat * .55 + sup.side * P.hipSway : (m.feet[0].lat + m.feet[1].lat) * .5;
@@ -376,7 +426,8 @@ export async function createRunway(opts) {
     B.pelvis.position.copy(B.pelvis.parent.worldToLocal(vB.clone()));
     qA.copy(qB).multiply(m.rest.pelvis.q); setQ(B.pelvis, qA);
     const sy = -gy * (P.man ? .9 : .7) + turn * .35, sr = -m.roll * .8 + (m.def.id === 'pmg' ? -m.def.side * .05 * pw : 0);
-    ['spine_01', 'spine_02', 'spine_03'].forEach((n, k) => { const w = [.35, .7, 1][k]; eul.set(P.lean * w, yaw + gy + turn * .4 + sy * w, m.roll + sr * w); rotRest(m, n, eul); });
+    const breath = Math.sin((m.clock || 0) * 1.5 + m.ph) * .012;
+    ['spine_01', 'spine_02', 'spine_03'].forEach((n, k) => { const w = [.35, .7, 1][k]; eul.set(P.lean * w - breath * w, yaw + gy + turn * .4 + sy * w, m.roll + sr * w); rotRest(m, n, eul); });
     eul.set(.02, yaw + gy * .1 + turn * .6, m.roll * .05); rotRest(m, 'neck_01', eul);
     eul.set(P.chin - .03 * pw, yaw + turn * .75, m.def.side * .05 * pw); rotRest(m, 'head', eul);
     F.set(Math.sin(yaw + gy), 0, Math.cos(yaw + gy)); RT.set(-F.z, 0, F.x);
@@ -431,14 +482,17 @@ export async function createRunway(opts) {
     plan(m, dt); place(m, dt);
     const cols = colliders(m);
     for (const c of m.cloths) c.step(dt, cols, R.h(m.d));
-    const a = Math.min(1, m.life / .9) * clamp((R.len - m.d) / 1.8, 0, 1); setFade(m, a);
-    if (m.d >= R.len - .01) { m.active = false; m.root.visible = false; m.cloths.forEach(c => c.mesh.visible = false); }
+    const a = Math.min(1, m.life / .9) * clamp((R.len - m.d) / 1.8, 0, 1); setFade(m, a); m.fadeA = a;
+    // blinking: a quick close and a slightly slower open every few seconds
+    m.blinkT -= dt; if (m.blinkT < 0) { m.blinkT = 2.2 + Math.random() * 3.8; m.blinkK = 0; }
+    if (m.blinkK != null) { m.blinkK += dt; const k = m.blinkK < .07 ? m.blinkK / .07 : Math.max(0, 1 - (m.blinkK - .07) / .13); for (const [o, i] of m.blinkers) o.morphTargetInfluences[i] = k; for (const l of m.lashes) l.visible = k < .5; if (m.blinkK > .2) m.blinkK = null; }
+    if (m.d >= R.len - .01) { m.active = false; m.root.visible = false; m.fx.visible = false; m.cloths.forEach(c => c.mesh.visible = false); }
   }
 
   /* ---------------- show schedule: PMG opens, then one model every few seconds ---------------- */
   let t = 0, next = 0, idx = 0, layoutKey = 'y';
   const GAP = 9.5;
-  function reset() { t = 0; next = 0; idx = 0; models.forEach(m => { m.active = false; m.root.visible = false; m.cloths.forEach(c => c.mesh.visible = false); }); }
+  function reset() { t = 0; next = 0; idx = 0; models.forEach(m => { m.active = false; m.root.visible = false; m.fx.visible = false; m.cloths.forEach(c => c.mesh.visible = false); }); }
   function update(dt, force) {
     if (!group.visible || !models.length || (api.paused && !force)) return;
     dt = Math.min(dt, 1 / 20); t += dt;

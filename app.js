@@ -1222,7 +1222,8 @@ function buildRamp(g, y, ck, pk, sk, lt) {
   const tri = kit([[merge([T(new THREE.CylinderGeometry(.02, .02, 1.5, 6), .25, .7, 0, 0, 0, .35), T(new THREE.CylinderGeometry(.02, .02, 1.5, 6), -.13, .7, .22, -.3, 0, -.2), T(new THREE.CylinderGeometry(.02, .02, 1.5, 6), -.13, .7, -.22, .3, 0, -.2), T(new THREE.BoxGeometry(.4, .25, .2), 0, 1.5, 0)]), MAT.black]]);
   for (const a of arms) tri.add(a.end[0] + 2.2, y, a.end[1] - a.s * 1.5);
   tri.build(g);
-  label('Ramp', `${RW} m wide · ${H} m high`, (x0 + split) / 2, top + 1.6, cz, 'inside', '', 'ball');
+  label('Y ramp', `${RW} m wide · ${H} m high`, (x0 + split) / 2, top + 1.6, cz, 'inside', '', 'ball');
+  buildRamp.size = rampSizes([{t: 'line', a: [x0, cz], b: [split, cz]}, ...arms.map(a => ({t: 'line', a: [split, cz], b: [split + a.ux * armLen, cz + a.uz * armLen]}))], y);
   // sofa rows between the arms, behind and beside the console, facing the stage
   for (const [x, z0] of [[kx, 4.2], [kx + 3.1, 4.2], [kx + 5.9, 2.2], [kx + 8.7, 2.2]]) {
     const z1 = Math.min(13.8, (x - split) * Math.tan(ah) - 3.6);
@@ -1235,6 +1236,28 @@ function buildRamp(g, y, ck, pk, sk, lt) {
   return seats;
 }
 
+/* runway sizes: one dimension line per piece (with the Dimensions switch) and a summary for the caption */
+const rampDimGroup = new THREE.Group(); dimGroup.add(rampDimGroup);
+const mft = m => `${Math.round(m * 10) / 10} m (${Math.round(m * 3.281)} ft)`;
+function rampSizes(pieces, y) {
+  while (rampDimGroup.children.length) rampDimGroup.children.pop().geometry.dispose();
+  const mat = new THREE.LineBasicMaterial({color: 0xe6c27f, depthTest: false, transparent: true}), yy = y + STAGE.h + .12;
+  const line = pts => { const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts.map(([x, z]) => new V3(x, yy, z))), mat); l.renderOrder = 10; rampDimGroup.add(l); };
+  let total = 0;
+  for (const p of pieces) {
+    if (p.t === 'line') {
+      const len = Math.hypot(p.b[0] - p.a[0], p.b[1] - p.a[1]), ux = (p.b[0] - p.a[0]) / len, uz = (p.b[1] - p.a[1]) / len; total += len;
+      line([p.a, p.b]); for (const e of [p.a, p.b]) line([[e[0] - uz * 1.2, e[1] + ux * 1.2], [e[0] + uz * 1.2, e[1] - ux * 1.2]]);
+      label(mft(len), '', (p.a[0] + p.b[0]) / 2, yy + 1, (p.a[1] + p.b[1]) / 2, 'dim', 'dim', 'ball');
+    } else {
+      const span = Math.abs(p.a1 - p.a0), full = span >= PI * 2 - 1e-3, len = span * p.r; total += len;
+      line(Array.from({length: 49}, (_, i) => { const a = p.a0 + (p.a1 - p.a0) * i / 48; return [p.c[0] + p.r * Math.cos(a), p.c[1] + p.r * Math.sin(a)]; }));
+      if (full) { line([[p.c[0], p.c[1] - p.r], [p.c[0], p.c[1] + p.r]]); label('Ring ⌀ ' + mft(p.r * 2), 'round: ' + mft(len), p.c[0], yy + 1, p.c[1] + p.r * .5, 'dim', 'dim', 'ball'); }
+      else { const a = (p.a0 + p.a1) / 2; label('Arc ' + mft(len), 'radius ' + mft(p.r), p.c[0] + p.r * Math.cos(a), yy + 1, p.c[1] + p.r * Math.sin(a), 'dim', 'dim', 'ball'); }
+    }
+  }
+  return `runway ${mft(total)} long, ${mft(RAMP.RW)} wide, ${mft(STAGE.h)} high`;
+}
 /* ---------- the other runway designs (floor-plan sketches ramp_2 … ramp_5) ---------- */
 /* an annular band (part of a ring) as one mesh, angles in radians with x = cos, z = sin */
 function bandArc(g, cx, cz, r, a0, a1, w, y0, y1, mat, shadow = true) {
@@ -1371,6 +1394,7 @@ function buildRampSpec(g, y, spec, sk, pk, lt) {
 }
 function buildBall(kind) {
   clearGroup(ballGroup); dropLabels('ball'); curRamp = RAMPS[kind] || null; CONSOLE = null;
+  while (rampDimGroup.children.length) rampDimGroup.children.pop().geometry.dispose();
   const g = ballGroup, y = FL;
   let text = 'Empty hall · 40,000 sq ft';
   if (kind === 'empty') return text;
@@ -1406,10 +1430,10 @@ function buildBall(kind) {
     text = `${(90 * 10).toLocaleString('en-IN')} seats · 90 tables of 10`;
   } else if (kind === 'ramp') {
     const seats = buildRamp(g, y, ck, pk, sk, lt);
-    text = `Fashion ramp · ${seats.toLocaleString('en-IN')} ramp-side sofa seats + 288 lounge seats`;
+    text = `Y ramp · ${buildRamp.size} · ${seats.toLocaleString('en-IN')} ramp-side sofa seats + 288 lounge seats`;
   } else if (RAMPS[kind]) {
     const seats = buildRampSpec(g, y, RAMPS[kind], sk, pk, lt);
-    text = `${RAMPS[kind].label} · ${seats.toLocaleString('en-IN')} sofa seats facing the runway`;
+    text = `${RAMPS[kind].label} · ${rampSizes(RAMPS[kind].pieces, y)} · ${seats.toLocaleString('en-IN')} sofa seats facing the runway`;
   } else if (kind === 'reception') {
     const sofa = new THREE.Mesh(G.sofa, MAT.sofa); sofa.position.set(-46.5, y + STAGE.h, HC.z); sofa.rotation.y = PI / 2; g.add(sofa);
     let n = 0;
@@ -1565,6 +1589,7 @@ const TOUR = [
   {v: 'lawnEye'}, {v: 'parking'},
   {v: 'aerial', night: true, hold: 5}, {v: 'porch', night: true}, {v: 'lawnEye', night: true, lawn: ['round'], each: 4}
 ];
+let tourSpeed = [.5, 1, 1.5, 2, 3].includes(store.get('tourSpeed', 1)) ? store.get('tourSpeed', 1) : 1;
 let tour = null, setBall = null, setLawn = null, curBall = '', curLawn = '';
 function tourGo(i) {
   tour.i = i; tour.hold = 0; tour.k = -1; const st = TOUR[i];
@@ -1757,11 +1782,11 @@ function loop() {
   if (show) { show.update(dt); followTick(); }
   if (crewSys) crewSys.update(dt, crewFollow);
   if (tween) {
-    tween.k = Math.min(1, tween.k + dt / tween.dur); const e = ease(tween.k);
+    tween.k = Math.min(1, tween.k + dt * (tour ? 2 * tourSpeed : 1) / tween.dur); const e = ease(tween.k);
     camera.position.lerpVectors(tween.fp, tween.tp, e); camera.position.y += Math.sin(PI * e) * tween.lift;
     controls.target.lerpVectors(tween.ft, tween.tt, e);
     if (tween.k >= 1) { tween = null; if (tour) tourArrive(); }
-  } else if (tour) tourTick(dt);
+  } else if (tour) tourTick(dt * 2 * tourSpeed);
   if (walking) walkStep(dt); else { controls.update(); if (camera.position.y < .6) camera.position.y = .6; }
   crowdTime.value += dt; if (CROWDS.length) crowdLOD(false);
   moveCars(dt); render(); updateLabels(); watchPerf(dt);
@@ -1806,7 +1831,7 @@ function buildUI() {
     let v = store.get(key, def); if (!el.querySelector(`[data-v="${v}"]`)) v = def; set(v); return set;
   };
   setBall = seg('#ballLayout', 'ball', 'reception', v => { curBall = v; $('#cap1').innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Ballroom'; $('#cap1').append(b, ' · ' + buildBall(v)); if (show) show.setActive(isRamp(v) && showPeople, RAMPS[v]); if (crewSys) crewSys.setConsole(showPeople ? CONSOLE : null); if (placing) stopPlacing(); if ($('#teamList')) rebuildTeam(false); });
-  setLawn = seg('#lawnLayout', 'lawn', 'empty', v => { curLawn = v; $('#cap2').innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Lawn'; $('#cap2').append(b, ' · ' + buildLawnLayout(v)); });
+  setLawn = seg('#lawnLayout', 'lawn', 'empty', v => { curLawn = v; $('#cap2').innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Lawn'; $('#cap2').append(b, ' · ' + buildLawnLayout(v)); if (placing) stopPlacing(); if ($('#teamList')) rebuildTeam(false); });
   $('#tRoof').addEventListener('change', e => { tween = null; setRoof(e.target.checked); });
   $('#tNight').addEventListener('change', e => { if (tour) tour.saved.night = e.target.checked; setNight(e.target.checked); });
   setRoof(store.get('roof', true));
@@ -1854,8 +1879,11 @@ async function loadTeam() {
 }
 const hashId = s => { let h = 7; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
 /* each member keeps one spot per ballroom layout (p.pos[layout] = {x, y, z, ry}); the current layout's spots are shown */
-const here = () => curBall || 'reception';
-const spot = p => p.pos && p.pos[here()];
+const zoneOf = (x, z) => inRect(x, z, HALL) ? 'b' : inRect(x, z, LAWN, 3) ? 'l' : 's';   // ballroom, lawn, or the rest of the site
+const keyOf = zn => zn === 'b' ? 'b:' + (curBall || 'reception') : zn === 'l' ? 'l:' + (curLawn || 'empty') : 's';
+/* the spot that applies now: a ballroom spot for this ballroom layout, a lawn spot for this lawn layout, or a fixed spot elsewhere (newest wins) */
+const spotKey = p => { let best = null; for (const k of ['b:' + curBall, 'l:' + curLawn, 's']) { const q = p.pos && p.pos[k]; if (q && (!best || (q.t || 0) > (p.pos[best].t || 0))) best = k; } return best; };
+const spot = p => { const k = spotKey(p); return k ? p.pos[k] : null; };
 function rebuildTeam(save = true) {
   while (teamGroup.children.length) { const c = teamGroup.children.pop(); if (c.dispose) c.dispose(); }
   dropLabels('team');
@@ -1899,17 +1927,18 @@ function placeAt(cx, cy) {
   ray.far = Infinity;
   if (team.some(p => p.id !== placing.id && spot(p) && Math.hypot(spot(p).x - x, spot(p).z - z) < .5)) return teamMsg('Someone is already standing there.');
   const ry = Math.atan2(-(camera.position.x - x), -(camera.position.z - z));
-  if (placing.id) { const p = team.find(q => q.id === placing.id); p.pos[here()] = {x, y: f, z, ry: spot(p) ? spot(p).ry : ry}; }
+  const key = keyOf(zoneOf(x, z)), t = Date.now();
+  if (placing.id) { const p = team.find(q => q.id === placing.id), old = spotKey(p), r0 = old ? p.pos[old].ry : ry; if (old && old !== key) delete p.pos[old]; p.pos[key] = {x, y: f, z, ry: r0, t}; }
   else {
     const k = placing.kind, n2 = team.filter(p => p.kind === k).length + 1;
-    team.push({id: Date.now().toString(36) + Math.floor(Math.random() * 1e4), kind: k, sex: 'm', name: (k === 'bouncer' ? 'Bouncer ' : 'Team ') + n2, pos: {[here()]: {x, y: f, z, ry}}});
+    team.push({id: t.toString(36) + Math.floor(Math.random() * 1e4), kind: k, sex: 'm', name: (k === 'bouncer' ? 'Bouncer ' : 'Team ') + n2, pos: {[key]: {x, y: f, z, ry, t}}});
   }
   stopPlacing(); rebuildTeam();
 }
 function renderTeamList() {
   const ul = $('#teamList'); if (!ul) return; ul.textContent = '';
   const on = team.filter(spot);
-  $('#teamCount').textContent = `${on.filter(p => p.kind === 'team').length} team · ${on.filter(p => p.kind === 'bouncer').length} bouncers in this layout`;
+  $('#teamCount').textContent = `${on.filter(p => p.kind === 'team').length} team · ${on.filter(p => p.kind === 'bouncer').length} bouncers shown now`;
   for (const p of team) {
     const li = document.createElement('li'), tag = document.createElement('span'); tag.className = 'tk ' + p.kind; tag.textContent = p.kind === 'bouncer' ? 'B' : 'T'; tag.title = p.kind === 'bouncer' ? 'Bouncer' : 'Raja Rani team';
     const nm = document.createElement('input'); nm.value = p.name; nm.maxLength = 32; nm.setAttribute('aria-label', 'Name');
@@ -1921,8 +1950,8 @@ function renderTeamList() {
     const q = spot(p); if (!q) li.className = 'off';
     li.append(tag, nm, sx,
       q ? btn('↻', 'Turn 45°', () => { q.ry += PI / 4; rebuildTeam(); }) : btn('', 'Not placed in this layout', () => {}),
-      btn(q ? '✥' : '+', q ? 'Move: click the new spot' : 'Place in this layout: click a spot', () => startPlacing({id: p.id})),
-      q ? btn('✕', 'Remove from this layout', () => { delete p.pos[here()]; rebuildTeam(); })
+      btn(q ? '✥' : '+', q ? 'Move: click the new spot' : 'Place in the layouts open now: click a spot', () => startPlacing({id: p.id})),
+      q ? btn('✕', 'Remove from this layout', () => { delete p.pos[spotKey(p)]; rebuildTeam(); })
         : btn('🗑', 'Delete this member from every layout', () => { team = team.filter(x => x !== p); rebuildTeam(); }));
     ul.appendChild(li);
   }
@@ -1943,11 +1972,13 @@ function initTeamUI() {
   try {
     const q = new URLSearchParams(location.search).get('team');
     if (q) team = JSON.parse(decodeURIComponent(escape(atob(q)))).map(([k, sx, name, a, y, z, ry], i) => ({id: 'l' + i + hashId(String(name)), kind: k === 'b' ? 'bouncer' : 'team', sex: sx === 'f' ? 'f' : 'm', name: String(name).slice(0, 32),
-      pos: typeof a === 'number' ? {[here()]: {x: a, y: +y, z: +z, ry: +ry}} : Object.fromEntries(Object.entries(a || {}).filter(([l]) => /^[a-zA-Z]{1,20}$/.test(l)).map(([l, v]) => [l, {x: +v[0], y: +v[1], z: +v[2], ry: +v[3]}]))}));
+      pos: typeof a === 'number' ? {[curBall]: {x: a, y: +y, z: +z, ry: +ry}} : Object.fromEntries(Object.entries(a || {}).filter(([l]) => /^(s|[bl]:[a-zA-Z]{1,20}|[a-zA-Z]{1,20})$/.test(l)).map(([l, v]) => [l, {x: +v[0], y: +v[1], z: +v[2], ry: +v[3]}]))}));
     else team = store.get('team', []);
   } catch { team = store.get('team', []); }
   // spots saved before layouts kept their own: they belong to the layout open now
-  for (const p of team) if (!p.pos) { p.pos = {[here()]: {x: p.x, y: p.y, z: p.z, ry: p.ry}}; delete p.x; delete p.y; delete p.z; delete p.ry; }
+  for (const p of team) if (!p.pos) { p.pos = {[curBall]: {x: p.x, y: p.y, z: p.z, ry: p.ry}}; delete p.x; delete p.y; delete p.z; delete p.ry; }
+  // spots saved per ballroom layout only: sort them into ballroom, lawn and rest-of-site spots
+  for (const p of team) { const np = {}; for (const [k, q] of Object.entries(p.pos)) { if (k === 's' || k.includes(':')) { np[k] = q; continue; } const zn = zoneOf(q.x, q.z), nk = zn === 'b' ? 'b:' + k : zn === 'l' ? 'l:' + curLawn : 's'; if (!np[nk]) np[nk] = q; } p.pos = np; }
   rebuildTeam(!!new URLSearchParams(location.search).get('team'));
 }
 /* the camera operator keeps the nearest model on the runway in frame */
@@ -1978,6 +2009,7 @@ async function main() {
   crewSys = createCrew(loadGLB); scene.add(crewSys.group);
   try { await loadTeam(); } catch (e) { console.warn('team', e); }
   buildUI(); initChrome(); initTeamUI();
+  $('#tourSpeed').value = String(tourSpeed); $('#tourSpeed').addEventListener('change', e => { tourSpeed = +e.target.value || 1; store.set('tourSpeed', tourSpeed); });
   ENV.night = skyEnv(true); ENV.day = skyEnv(false);
   setNight(store.get('night', false));
   if (!mobile) {
