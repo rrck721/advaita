@@ -1805,7 +1805,7 @@ function buildUI() {
     el.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (tour) tour.saved[key] = b.dataset.v; set(b.dataset.v); });
     let v = store.get(key, def); if (!el.querySelector(`[data-v="${v}"]`)) v = def; set(v); return set;
   };
-  setBall = seg('#ballLayout', 'ball', 'reception', v => { curBall = v; $('#cap1').innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Ballroom'; $('#cap1').append(b, ' · ' + buildBall(v)); if (show) show.setActive(isRamp(v) && showPeople, RAMPS[v]); if (crewSys) crewSys.setConsole(showPeople ? CONSOLE : null); });
+  setBall = seg('#ballLayout', 'ball', 'reception', v => { curBall = v; $('#cap1').innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Ballroom'; $('#cap1').append(b, ' · ' + buildBall(v)); if (show) show.setActive(isRamp(v) && showPeople, RAMPS[v]); if (crewSys) crewSys.setConsole(showPeople ? CONSOLE : null); if (placing) stopPlacing(); if ($('#teamList')) rebuildTeam(false); });
   setLawn = seg('#lawnLayout', 'lawn', 'empty', v => { curLawn = v; $('#cap2').innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Lawn'; $('#cap2').append(b, ' · ' + buildLawnLayout(v)); });
   $('#tRoof').addEventListener('change', e => { tween = null; setRoof(e.target.checked); });
   $('#tNight').addEventListener('change', e => { if (tour) tour.saved.night = e.target.checked; setNight(e.target.checked); });
@@ -1853,19 +1853,23 @@ async function loadTeam() {
   TEAMV = out;
 }
 const hashId = s => { let h = 7; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
+/* each member keeps one spot per ballroom layout (p.pos[layout] = {x, y, z, ry}); the current layout's spots are shown */
+const here = () => curBall || 'reception';
+const spot = p => p.pos && p.pos[here()];
 function rebuildTeam(save = true) {
   while (teamGroup.children.length) { const c = teamGroup.children.pop(); if (c.dispose) c.dispose(); }
   dropLabels('team');
+  const placed = team.filter(spot);
   if (TEAMV) {
     const by = {};
-    for (const p of team) { const ids = TEAM_IDS[p.kind][p.sex]; (by[ids[hashId(p.id) % ids.length]] ||= []).push(p); }
+    for (const p of placed) { const ids = TEAM_IDS[p.kind][p.sex]; (by[ids[hashId(p.id) % ids.length]] ||= []).push(p); }
     for (const [id, ps] of Object.entries(by)) for (const part of TEAMV[id] || []) {
       const m = new THREE.InstancedMesh(part.geo, part.mat, ps.length);
-      ps.forEach((p, i) => { _o.position.set(p.x, p.y, p.z); _o.rotation.set(0, p.ry, 0); _o.scale.setScalar(1); _o.updateMatrix(); m.setMatrixAt(i, _o.matrix); });
+      ps.forEach((p, i) => { const q = spot(p); _o.position.set(q.x, q.y, q.z); _o.rotation.set(0, q.ry, 0); _o.scale.setScalar(1); _o.updateMatrix(); m.setMatrixAt(i, _o.matrix); });
       m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; teamGroup.add(m);
     }
   }
-  for (const p of team) label(p.name || 'No name', p.kind === 'bouncer' ? 'Bouncer' : 'Raja Rani team', p.x, p.y + 2.05, p.z, 'names', 'who ' + p.kind, 'team');
+  for (const p of placed) { const q = spot(p); label(p.name || 'No name', p.kind === 'bouncer' ? 'Bouncer' : 'Raja Rani team', q.x, q.y + 2.05, q.z, 'names', 'who ' + p.kind, 'team'); }
   if (save) store.set('team', team);
   renderTeamList();
 }
@@ -1893,18 +1897,19 @@ function placeAt(cx, cy) {
     if (ray.intersectObjects([world, ballGroup, lawnGroup], true).some(solid)) { ray.far = Infinity; return teamMsg('Too close to a wall or furniture. Pick an open spot.'); }
   }
   ray.far = Infinity;
-  if (team.some(p => p.id !== placing.id && Math.hypot(p.x - x, p.z - z) < .5)) return teamMsg('Someone is already standing there.');
+  if (team.some(p => p.id !== placing.id && spot(p) && Math.hypot(spot(p).x - x, spot(p).z - z) < .5)) return teamMsg('Someone is already standing there.');
   const ry = Math.atan2(-(camera.position.x - x), -(camera.position.z - z));
-  if (placing.id) Object.assign(team.find(p => p.id === placing.id), {x, y: f, z});
+  if (placing.id) { const p = team.find(q => q.id === placing.id); p.pos[here()] = {x, y: f, z, ry: spot(p) ? spot(p).ry : ry}; }
   else {
     const k = placing.kind, n2 = team.filter(p => p.kind === k).length + 1;
-    team.push({id: Date.now().toString(36) + Math.floor(Math.random() * 1e4), kind: k, sex: 'm', name: (k === 'bouncer' ? 'Bouncer ' : 'Team ') + n2, x, y: f, z, ry});
+    team.push({id: Date.now().toString(36) + Math.floor(Math.random() * 1e4), kind: k, sex: 'm', name: (k === 'bouncer' ? 'Bouncer ' : 'Team ') + n2, pos: {[here()]: {x, y: f, z, ry}}});
   }
   stopPlacing(); rebuildTeam();
 }
 function renderTeamList() {
   const ul = $('#teamList'); if (!ul) return; ul.textContent = '';
-  $('#teamCount').textContent = `${team.filter(p => p.kind === 'team').length} team · ${team.filter(p => p.kind === 'bouncer').length} bouncers`;
+  const on = team.filter(spot);
+  $('#teamCount').textContent = `${on.filter(p => p.kind === 'team').length} team · ${on.filter(p => p.kind === 'bouncer').length} bouncers in this layout`;
   for (const p of team) {
     const li = document.createElement('li'), tag = document.createElement('span'); tag.className = 'tk ' + p.kind; tag.textContent = p.kind === 'bouncer' ? 'B' : 'T'; tag.title = p.kind === 'bouncer' ? 'Bouncer' : 'Raja Rani team';
     const nm = document.createElement('input'); nm.value = p.name; nm.maxLength = 32; nm.setAttribute('aria-label', 'Name');
@@ -1913,10 +1918,12 @@ function renderTeamList() {
     for (const [v, t] of [['m', 'M'], ['f', 'F']]) { const o = document.createElement('option'); o.value = v; o.textContent = t; o.selected = p.sex === v; sx.appendChild(o); }
     sx.addEventListener('change', () => { p.sex = sx.value; rebuildTeam(); });
     const btn = (txt, title, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = txt; b.title = title; b.setAttribute('aria-label', title); b.addEventListener('click', fn); return b; };
+    const q = spot(p); if (!q) li.className = 'off';
     li.append(tag, nm, sx,
-      btn('↻', 'Turn 45°', () => { p.ry += PI / 4; rebuildTeam(); }),
-      btn('✥', 'Move: click the new spot', () => startPlacing({id: p.id})),
-      btn('✕', 'Remove', () => { team = team.filter(q => q !== p); rebuildTeam(); }));
+      q ? btn('↻', 'Turn 45°', () => { q.ry += PI / 4; rebuildTeam(); }) : btn('', 'Not placed in this layout', () => {}),
+      btn(q ? '✥' : '+', q ? 'Move: click the new spot' : 'Place in this layout: click a spot', () => startPlacing({id: p.id})),
+      q ? btn('✕', 'Remove from this layout', () => { delete p.pos[here()]; rebuildTeam(); })
+        : btn('🗑', 'Delete this member from every layout', () => { team = team.filter(x => x !== p); rebuildTeam(); }));
     ul.appendChild(li);
   }
 }
@@ -1925,7 +1932,7 @@ function initTeamUI() {
   $('#addBouncer').addEventListener('click', () => startPlacing({kind: 'bouncer'}));
   $('#tNames').checked = store.get('names', true); $('#tNames').addEventListener('change', e => store.set('names', e.target.checked));
   $('#teamShare').addEventListener('click', async () => {
-    const data = team.map(p => [p.kind[0], p.sex, p.name, +p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), +p.ry.toFixed(2)]);
+    const data = team.map(p => [p.kind[0], p.sex, p.name, Object.fromEntries(Object.entries(p.pos).map(([k, q]) => [k, [+q.x.toFixed(2), +q.y.toFixed(2), +q.z.toFixed(2), +q.ry.toFixed(2)]]))]);
     const url = location.origin + location.pathname + '?team=' + encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify(data))))) + location.hash;
     try { await navigator.clipboard.writeText(url); teamMsg('Link copied: it opens with these people in place.'); } catch { window.prompt('Copy this link', url); }
   });
@@ -1935,9 +1942,12 @@ function initTeamUI() {
   // people from a shared link replace the list on this device
   try {
     const q = new URLSearchParams(location.search).get('team');
-    if (q) team = JSON.parse(decodeURIComponent(escape(atob(q)))).map(([k, sx, name, x, y, z, ry], i) => ({id: 'l' + i + hashId(name + x), kind: k === 'b' ? 'bouncer' : 'team', sex: sx === 'f' ? 'f' : 'm', name: String(name).slice(0, 32), x: +x, y: +y, z: +z, ry: +ry}));
+    if (q) team = JSON.parse(decodeURIComponent(escape(atob(q)))).map(([k, sx, name, a, y, z, ry], i) => ({id: 'l' + i + hashId(String(name)), kind: k === 'b' ? 'bouncer' : 'team', sex: sx === 'f' ? 'f' : 'm', name: String(name).slice(0, 32),
+      pos: typeof a === 'number' ? {[here()]: {x: a, y: +y, z: +z, ry: +ry}} : Object.fromEntries(Object.entries(a || {}).filter(([l]) => /^[a-zA-Z]{1,20}$/.test(l)).map(([l, v]) => [l, {x: +v[0], y: +v[1], z: +v[2], ry: +v[3]}]))}));
     else team = store.get('team', []);
   } catch { team = store.get('team', []); }
+  // spots saved before layouts kept their own: they belong to the layout open now
+  for (const p of team) if (!p.pos) { p.pos = {[here()]: {x: p.x, y: p.y, z: p.z, ry: p.ry}}; delete p.x; delete p.y; delete p.z; delete p.ry; }
   rebuildTeam(!!new URLSearchParams(location.search).get('team'));
 }
 /* the camera operator keeps the nearest model on the runway in frame */
